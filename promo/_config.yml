@@ -1,0 +1,22 @@
+# Landing page settings for the apppage engine (merged onto its config/engine.yml).
+# Translatable strings live in i18n/<lang>.yml.
+
+title: SMS Monster
+url: "https://smsmonster.manzari.dev"
+
+# First entry is the default language, served at "/".
+languages: [en]
+
+# Download channels.
+home_assistant_url: "https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fmanzari%2FSMSMonster-addon"
+source_url: "https://github.com/manzari/SMSMonster"
+contact_email: "mail@manzari.dev"
+
+# Impressum
+company:
+  name: "Marco Manzari"
+  address1: "c/o COCENTER"
+  address2: "Koppoldstr. 1"
+  city: "Aichach"
+  zip: "86551"
+  phone: "+49 30 55570662"

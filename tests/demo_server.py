@@ -57,7 +57,8 @@ def traffic():
         list(fakes.values())[i % 2].deliver_sms(deliver_pdu(sender, text))
         time.sleep(0.5)
     fakes["/dev/ttyUSB0"].ring("+491701112233")
-    for i, (sender, text) in enumerate(itertools.cycle(INCOMING[3:])):
+    later = INCOMING[3:] if os.environ.get("DEMO_ONCE") else itertools.cycle(INCOMING[3:])
+    for i, (sender, text) in enumerate(later):
         time.sleep(interval)
         list(fakes.values())[i % 2].deliver_sms(deliver_pdu(sender, text))
 

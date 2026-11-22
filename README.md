@@ -215,6 +215,22 @@ Layout: `src/smsmonster/pdu.py` (PDU codec), `modem.py` (per-modem worker thread
 `manager.py` (discovery/hot-plug), `db.py` (SQLite), `api.py` (Starlette routes + SSE), `webhooks.py`,
 `static/` (vanilla JS UI, relative URLs so it works behind Ingress). `tests/fake_sim800.py` simulates a modem.
 
+## Landing page
+
+[smsmonster.manzari.dev](https://smsmonster.manzari.dev) is built from `promo/` by the apppage engine, a copy of which
+is in `promo/engine`: texts in `promo/i18n/en.yml`, links and Impressum data in `promo/_config.yml`, colours in
+`promo/brand.css`, and the privacy policy and terms from `promo/engrossify.yaml`. `promo/compose.yaml` is the
+deployment and names the one secret its build needs.
+
+```sh
+docker build -t smsmonster-promo --build-arg ALLOW_PLACEHOLDER_LEGAL=1 promo   # preview image, placeholder legal pages
+docker run --rm -p 127.0.0.1:8888:80 smsmonster-promo                          # http://localhost:8888
+scripts/promo-shots.sh                                                          # render promo/images from the demo server
+```
+
+The images on the page are the real UI, rendered by `scripts/promo-shots.sh` against the demo server with made-up
+messages. The demo container runs without a network, so its example webhooks are never called.
+
 ## Roadmap / ideas
 
 - MQTT publishing for a tighter Home Assistant integration

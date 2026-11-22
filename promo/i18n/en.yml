@@ -1,0 +1,162 @@
+code: en
+label: English
+short: EN
+
+meta:
+  description: Self-hosted SMS gateway for SIM800C USB modems. One container on a Raspberry Pi gives you a web UI, a REST API, webhooks, ntfy pushes and a Home Assistant add-on.
+  tagline: Self-hosted SMS gateway for SIM800C modems.
+
+nav:
+  features: Features
+  screenshots: Screenshots
+  webapp: Web UI
+  download: Install
+  language_switch_aria: Switch language
+
+hero:
+  title: "Your own SMS gateway."
+  subtitle: "Plug a SIM800C USB modem into a Raspberry Pi and start one container. Read and send SMS in the browser, over a REST API, through webhooks or from Home Assistant."
+  screenshot_1:
+    icon: "fas fa-comments"
+    label: "The message list on a phone"
+    image: "/assets/images/phone-messages-dark.webp"
+  screenshot_2:
+    icon: "fas fa-sim-card"
+    label: "The modem overview on a phone"
+    image: "/assets/images/phone-modems-dark.webp"
+  web_screenshot:
+    icon: "fas fa-comments"
+    label: "The message list with sent and received SMS from two modems"
+    image: "/assets/images/web-messages-dark.webp"
+
+features:
+  tag: "Features"
+  title: "SMS for your scripts, alerts and automations"
+  subtitle: "Login codes, alarm texts, delivery notices: whatever arrives on the SIM lands where your tools can reach it."
+  items:
+    - icon: "fas fa-comments"
+      title: "A web UI for every SIM"
+      description: "Read, send and search SMS across all modems in one place. New messages appear as they arrive, without a reload."
+    - icon: "fas fa-code"
+      title: "REST API"
+      description: "Send a message with one JSON request and read everything the UI shows. Set a token and every call has to carry it."
+    - icon: "fas fa-bell"
+      title: "Webhooks and ntfy"
+      description: "Incoming SMS, sent and failed messages, calls and modem status go to your webhooks as HMAC-signed JSON, or to an ntfy topic as a push notification."
+    - icon: "fas fa-house-signal"
+      title: "Home Assistant"
+      description: "Install it as an add-on with the UI in the sidebar. Modems, counters and the latest messages become sensors, and every SMS and call fires an event for your automations."
+    - icon: "fas fa-language"
+      title: "Every kind of SMS"
+      description: "Full PDU mode with GSM-7 and Unicode, emoji included. Long messages are split and joined in both directions, and alphanumeric senders show up by name."
+    - icon: "fas fa-plug"
+      title: "Several modems, hot-plug"
+      description: "Run as many modems as you have USB ports. A modem is found when you plug it in and reconnected after a power dip."
+    - icon: "fas fa-terminal"
+      title: "Modem tools"
+      description: "Signal, operator, registration and SIM details per modem. Ask for your prepaid balance with a USSD code, or talk to the modem in a raw AT console."
+    - icon: "fab fa-raspberry-pi"
+      title: "Small hardware"
+      description: "Pure Python with no compiled parts, so the same container builds on armv7, arm64 and amd64. A Raspberry Pi is plenty."
+    - icon: "fas fa-shield-halved"
+      title: "Stays in your network"
+      description: "No cloud and no account. Messages are stored in a SQLite file on your own machine, and SMS Monster contacts only the targets you configure."
+
+screenshots:
+  tag: "On your phone"
+  title: "Fits a phone screen"
+  subtitle: "The same UI adapts to small screens and follows the light or dark mode of your system."
+  items:
+    - icon: "fas fa-comments"
+      label: "The message list with filters and search"
+      image: "/assets/images/phone-messages-light.webp"
+    - icon: "fas fa-sim-card"
+      label: "A modem with its signal, operator and counters"
+      image: "/assets/images/phone-modems-light.webp"
+    - icon: "fas fa-paper-plane"
+      label: "The send form with its part counter"
+      image: "/assets/images/phone-send-light.webp"
+    - icon: "fas fa-bell"
+      label: "Webhook and ntfy targets"
+      image: "/assets/images/phone-webhooks-light.webp"
+
+webapp:
+  tag: "Web UI"
+  title: "One page for messages, modems and webhooks"
+  subtitle: "Shown with the built-in demo: two simulated modems and no hardware."
+  items:
+    - icon: "fas fa-comments"
+      label: "The message list with sent and received SMS from two modems"
+      image: "/assets/images/web-messages-dark.webp"
+    - icon: "fas fa-sim-card"
+      label: "Two modems with signal, operator and counters"
+      image: "/assets/images/web-modems-dark.webp"
+    - icon: "fas fa-paper-plane"
+      label: "The send form with its part counter"
+      image: "/assets/images/web-send-dark.webp"
+    - icon: "fas fa-bell"
+      label: "Webhook and ntfy targets"
+      image: "/assets/images/web-webhooks-dark.webp"
+    - icon: "fas fa-terminal"
+      label: "The raw AT console of a modem"
+      image: "/assets/images/web-at-console-dark.webp"
+    - icon: "fas fa-hashtag"
+      label: "A USSD query for the prepaid balance"
+      image: "/assets/images/web-ussd-dark.webp"
+
+cta:
+  title: "Run it yourself"
+  subtitle: "Add the repository to Home Assistant on a 64-bit system, or start the container with Docker Compose on any Linux machine. You need a SIM800C USB modem and a SIM card."
+
+store_buttons:
+  webapp:
+    small: "Open the"
+    label: "Web App"
+  appstore:
+    small: "Download on the"
+    label: "App Store"
+  playstore:
+    small: "Get it on"
+    label: "Google Play"
+  fdroid:
+    small: "Get it on"
+    label: "F-Droid"
+  homeassistant:
+    small: "Add-on for"
+    label: "Home Assistant"
+  source:
+    small: "Docker and"
+    label: "Source code"
+  contact:
+    small: "Questions?"
+    label: "Get in touch"
+  coming_soon:
+    small: "Stay tuned"
+    label: "Coming soon"
+
+cta_buttons:
+  webapp: "Open the web app"
+  appstore: "Download for iOS"
+  playstore: "Get it on Google Play"
+  fdroid: "Get it on F-Droid"
+  homeassistant: "Add to Home Assistant"
+  source: "Source code and Docker setup"
+  contact: "Get in touch"
+  coming_soon: "Coming soon"
+
+footer:
+  privacy: "Privacy Policy"
+  terms: "Terms of Service"
+  impressum: "Impressum"
+  contact: "Contact"
+  source: "Source Code"
+  rights: "Released under the MIT license."
+
+page:
+  last_updated: "Last updated:"
+
+not_found:
+  title: "Page not found"
+  heading: "This page does not exist."
+  subtitle: "The link may be old, or the address was mistyped."
+  back: "Back to the start page"

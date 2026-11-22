@@ -1,0 +1,93 @@
+# Tenant config for the engrossify render API; the apppage build posts it to
+# $ENGROSSIFY_URL/api/render and gets the privacy policy and the terms back.
+
+slug: smsmonster
+name: SMS Monster
+languages: [en]
+documents: [privacy, terms-of-service]
+audience: both
+# Keep false until someone qualified has reviewed the rendered pages.
+legal_check_done: false
+
+controller:
+  name: Marco Manzari
+  legal_form: Kleingewerbe
+  address:
+    street: c/o COCENTER, Koppoldstr. 1
+    postal_code: "86551"
+    city: Aichach
+    country: DE
+  email: mail@manzari.dev
+  phone: "+49 30 55570662"
+
+supervisory_authority:
+  key: berlin
+
+site:
+  url: https://smsmonster.manzari.dev
+  hosting_provider: Hetzner Online GmbH
+  hosting_country: DE
+  fonts_self_hosted: true
+
+data_flows:
+  # Static page: no cookies, no client-side storage, no third-party requests.
+  cookies:
+    enabled: false
+  hosting:
+    enabled: true
+  # Checked against pyproject.toml and src/: no backend of ours, no analytics,
+  # crash reporting or update check.
+  # TODO: image pulls from git.hauptstadt.monster leave server logs there and
+  # the schema has no flow for a container registry. Decide how to cover it.
+  local_app:
+    enabled: true
+    platforms: [Docker container, Home Assistant add-on]
+    network_use: >-
+      SMS Monster runs on your own hardware. It opens network connections only
+      to the targets you have configured yourself: the webhook addresses and
+      ntfy topics you enter, and your own Home Assistant if that integration
+      is switched on. Text messages are sent and received through the mobile
+      network of the SIM card in your modem, under your contract with that
+      operator. The web interface and the API are served by your own machine.
+      We are not involved in any of these connections.
+    permissions:
+      - >-
+        Serial ports of the USB modems: to exchange commands and text messages
+        with the modems you have connected.
+      - >-
+        Home Assistant API (add-on, can be switched off): to show modems and
+        messages as sensors and events in your own Home Assistant.
+
+# No sign-up and no backend.
+user_accounts:
+  enabled: false
+
+processors:
+  - name: Hetzner Online GmbH
+    purpose: Hosting of the landing page (static files, server logs)
+    country: DE
+    avv_url: https://www.hetzner.com/AV/DPA_de.pdf
+
+retention:
+  server_logs_days: 14
+
+art21_objection:
+  applicable: true
+  contact: mail@manzari.dev
+
+terms:
+  service_description: >-
+    SMS Monster is free, open-source software (MIT license) that users run on
+    their own hardware, as a Docker container or as a Home Assistant add-on.
+    It turns SIM800C USB modems into an SMS gateway: it receives and sends
+    text messages through the SIM cards in the connected modems, stores them
+    in a database on the user's machine, and offers a web interface, a REST
+    API, webhooks, ntfy notifications and a Home Assistant integration. The
+    software has no user accounts and no backend with the provider, and it
+    sends nothing to the provider. Users are responsible for their SIM cards
+    and mobile contracts, for the cost and the content of the messages they
+    send, and for securing access to their own installation.
+  # No price and no account, so no withdrawal clause and no order step.
+  free_of_charge: true
+  governing_law: DE
+  jurisdiction: Berlin
