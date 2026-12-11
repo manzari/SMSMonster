@@ -103,6 +103,14 @@ def test_carrier_and_balance(client, fake, db):
     assert r.json()["name"] == "Office" and r.json()["phone_number"] == "+4915112345678"  # untouched by a partial update
     assert db.get_modem("861234567890123")["carrier"] == "de-kaufland-mobil"
     assert client.post(url + "/balance").status_code == 200 and fake.ussd[-1] == "*144#"
+    client.patch(url, json={"carrier": "de-lebara"})
+    assert client.patch("/api/ussd-codes/de-lebara.balance", json={"unverified": True}).json()["unverified"] is True
+    assert client.post(url + "/balance").status_code == 409  # an unverified code is not used
+    client.patch(url, json={"carrier": "de-1und1"})
+    assert client.post(url + "/balance").status_code == 409
+    r = client.patch("/api/ussd-codes/de-1und1.balance", json={"unverified": False})
+    assert (r.json()["unverified"], r.json()["modified"], r.json()["code"]) == (False, True, "*100#")
+    assert client.post(url + "/balance").status_code == 200
     assert client.patch(url, json={"carrier": "nope"}).status_code == 400
     assert client.patch(url, json={"carrier": ""}).json()["carrier"] == "de-telekom"
     assert client.delete("/api/ussd-codes/de-telekom.balance").status_code == 204
@@ -113,7 +121,8 @@ def test_ussd_codes_crud(client):
     listed = client.get("/api/ussd-codes").json()
     codes = {c["id"]: c for c in listed["codes"]}
     assert codes["de-telekom.balance"] == {"id": "de-telekom.balance", "carrier": "de-telekom", "kind": "balance", "label": "Balance",
-                                           "code": "*100#", "builtin": True, "modified": False}
+                                           "code": "*100#", "unverified": False, "builtin": True, "modified": False}
+    assert codes["de-telekom.debit15"]["unverified"] is True and codes["any.cf-status"]["unverified"] is True
     assert {"id": "de-telekom", "name": "Telekom", "country": "DE"} in listed["carriers"]
     assert listed["countries"]["DE"] == "Germany" and "balance" in listed["kinds"]
     r = client.patch("/api/ussd-codes/de-telekom.balance", json={"code": "*100*1#", "carrier": "de-o2"})
@@ -121,9 +130,13 @@ def test_ussd_codes_crud(client):
     assert (r.json()["code"], r.json()["label"], r.json()["carrier"], r.json()["modified"]) == ("*100*1#", "Balance", "de-telekom", True)
     assert client.patch("/api/ussd-codes/de-telekom.balance", json={"code": "rm -rf"}).status_code == 400
     assert client.patch("/api/ussd-codes/de-telekom.balance", json={"kind": "bogus"}).status_code == 400
+    assert client.patch("/api/ussd-codes/de-telekom.balance", json={"unverified": "no"}).status_code == 400
+    r = client.patch("/api/ussd-codes/de-telekom.debit15", json={"label": "Direct debit 15"})
+    assert (r.json()["label"], r.json()["unverified"]) == ("Direct debit 15", True)  # an edit alone does not accept the code
+    assert client.patch("/api/ussd-codes/de-telekom.debit15", json={"unverified": False}).json()["unverified"] is False
     assert client.patch("/api/ussd-codes/nope", json={"code": "*1#"}).status_code == 404
     r = client.post("/api/ussd-codes", json={"carrier": "de-telekom", "kind": "data", "label": "Data left", "code": "*123#"})
-    assert r.status_code == 201 and r.json()["builtin"] is False
+    assert r.status_code == 201 and r.json()["builtin"] is False and r.json()["unverified"] is False
     cid = r.json()["id"]
     assert client.post("/api/ussd-codes", json={"carrier": "*", "label": "Voucher", "code": "*1*CODE#"}).json()["kind"] == "other"
     assert client.post("/api/ussd-codes", json={"carrier": "nope", "label": "x", "code": "*1#"}).status_code == 400
@@ -136,6 +149,7 @@ def test_ussd_codes_crud(client):
     assert codes["de-telekom.balance"]["code"] == "*100*1#"
     restored = {c["id"]: c for c in client.post("/api/ussd-codes/reset", json={"carrier": "de-telekom"}).json()["codes"]}
     assert restored["de-telekom.balance"]["code"] == "*100#" and "de-telekom.topup" in restored and cid in restored
+    assert (restored["de-telekom.debit15"]["label"], restored["de-telekom.debit15"]["unverified"]) == ("Top up 15 EUR by direct debit (PIN2)", True)
     assert client.delete(f"/api/ussd-codes/{cid}").status_code == 204
     assert client.delete(f"/api/ussd-codes/{cid}").status_code == 404
     assert client.post("/api/ussd-codes/reset", json={"carrier": "nope"}).status_code == 404

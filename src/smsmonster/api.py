@@ -256,14 +256,14 @@ async def modem_balance(request: Request) -> Response:
     ctx, w = _ctx(request), _worker(request)
     code = carriers.balance_code(await asyncio.to_thread(_codes, ctx), w.state.carrier)
     if not code:
-        raise HTTPException(409, "no balance code known for this modem's carrier")
+        raise HTTPException(409, "no balance code set for this modem's carrier (unverified codes are not used)")
     res = await _run_job(w, lambda m: m.job_balance(code), 60)
     return JSONResponse({**res, "modem": w.to_dict()})
 
 
 def _code_fields(body: dict, base: dict | None = None) -> dict:
     """Validated code fields; `base` supplies what a PATCH leaves out."""
-    src = {**(base or {}), **{k: body[k] for k in ("carrier", "kind", "label", "code") if k in body}}
+    src = {**(base or {}), **{k: body[k] for k in ("carrier", "kind", "label", "code", "unverified") if k in body}}
     carrier = str(src.get("carrier") or "").strip()
     if carrier != carriers.ANY and carrier not in carriers.CARRIERS:
         raise HTTPException(400, "unknown carrier")
@@ -276,7 +276,10 @@ def _code_fields(body: dict, base: dict | None = None) -> dict:
     code = str(src.get("code") or "").replace(" ", "")
     if not carriers.CODE_RE.fullmatch(code):
         raise HTTPException(400, "invalid code: digits, * and #, plus upper-case words such as CODE for input")
-    return {"carrier": carrier, "kind": kind, "label": label, "code": code}
+    unverified = src.get("unverified", False)
+    if not isinstance(unverified, bool):
+        raise HTTPException(400, "'unverified' must be true or false")
+    return {"carrier": carrier, "kind": kind, "label": label, "code": code, "unverified": unverified}
 
 
 async def list_ussd_codes(request: Request) -> Response:

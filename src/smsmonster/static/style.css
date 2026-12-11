@@ -151,9 +151,12 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 .quick-any{margin-bottom:.7rem;font-size:.85rem}
 .quick-any summary{cursor:pointer;color:var(--muted)}
 .quick-any .quick{margin:.5rem 0 0}
+.quick-any .hint{margin:.4rem 0 0}
 .editor{border-top:1px solid var(--line);margin-top:.8rem;padding-top:.8rem}
 .code-rows{list-style:none;margin:0 0 .35rem;padding:0;display:grid;gap:.35rem}
-.code-row{display:grid;grid-template-columns:6.2rem 1fr 8.5rem 2.6rem;gap:.35rem;align-items:center}
+.code-row{display:grid;grid-template-columns:1.1rem 6.2rem 1fr 8.5rem 2.6rem;gap:.35rem;align-items:center}
+.code-row input[type=checkbox]{margin:0;padding:0;justify-self:center}
+.code-row.off select,.code-row.off input{color:var(--muted)}
 .code-row input,.code-row select{padding:.3rem .5rem;font-size:.88rem;min-width:0}
 .code-row input:last-of-type{font-family:var(--mono)}
 .code-row .btn{padding-inline:0}
@@ -173,6 +176,6 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
   .strip .ver{grid-column:span 2;border-right:0}
   .modem-grid{grid-template-columns:1fr}
   .edit{grid-template-columns:1fr}
-  .code-row{grid-template-columns:5.2rem 1fr 6.5rem 2.4rem}
+  .code-row{grid-template-columns:1.1rem 5.2rem 1fr 6.5rem 2.4rem}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

@@ -102,27 +102,32 @@ top-up with a voucher) is put into the input with the blank selected instead of 
   Mobil, EDEKA smart, NORMA Connect, Kaufland mobil, klarmobil, Vodafone, otelo, LIDL Connect, FYVE, ROSSMANN mobil,
   mobi, o2, ALDI TALK, Blau, FONIC, Tchibo, Ortel, NettoKOM, AY YILDIZ, WhatsApp SIM, Lebara, Lycamobile, sipgate, 1&1
   and the Drillisch brands smartmobil, discoTEL, yourfone, winSIM and free-prepaid. Telekom, Vodafone, o2, FONIC, FYVE,
-  ROSSMANN mobil and EDEKA smart publish their codes; the rest comes from comparison sites. Least certain are the
-  codes of WhatsApp SIM, winSIM, mobi, sipgate and 1&1, the top-ups of ALDI TALK and AY YILDIZ, Telekom's direct-debit
-  top-ups, and everything marked "alternative" or "older SIMs" (sources disagree there).
+  ROSSMANN mobil and EDEKA smart publish their codes; the rest comes from comparison sites.
+- **Unverified codes** are in the list but are not defaults: they get no button, sit in a folded *Unverified codes*
+  section of the dialog, and are never used for balance checks until you tick them under *Edit codes*. These are the
+  codes with one weak source, an inferred code or conflicting sources: everything for WhatsApp SIM, winSIM, mobi,
+  sipgate, 1&1 and Ortel, the top-ups of ALDI TALK, AY YILDIZ, ja! mobil, Penny Mobil and NORMA Connect, Telekom's
+  direct-debit top-ups, `*135#` on o2, and everything marked "alternative" or "older SIMs".
 - **Codes for other countries** are every USSD balance and top-up code in GNOME's public-domain
   [mobile-broadband-provider-info](https://gitlab.gnome.org/GNOME/mobile-broadband-provider-info), generated into
   `src/smsmonster/ussd_world.json` by `scripts/update-ussd-world.py`. That data is community maintained and partly
   dated.
 - **Standard GSM codes** (call forwarding, caller ID, call waiting, barring) are offered for every SIM in a folded
-  section. They are defined for handsets; whether a network also accepts them over a modem's USSD channel varies.
+  section. They are defined for handsets; whether a network also accepts them over a modem's USSD channel varies, so
+  they count as unverified too.
 - Providers change codes without notice, so treat every default as a starting point. Two other open collections are
   not bundled because their terms do not fit this MIT project: adim86/ussd (Nigeria) has no license, and
   netersoft/ussd-codes (West and Central Africa) is GPL-3.0 with CC BY-SA 4.0 content.
-- **Editing**: *Edit codes* changes, hides or adds codes per carrier or for all carriers. Your changes are stored
-  in the database on top of the built-in list, so updated defaults still reach codes you did not touch;
+- **Editing**: *Edit codes* changes, hides or adds codes per carrier or for all carriers. The tick box in front of
+  a code decides whether it is a default; untick the usual balance code and tick another one to switch. Your changes
+  are stored in the database on top of the built-in list, so updated defaults still reach codes you did not touch;
   *Restore defaults* drops your changes to a carrier's built-in codes.
-- **Balance**: the *Balance* button (or `POST /api/modems/{id}/balance`) sends the carrier's first `balance` code and
-  reads the amount from the reply. Networks that answer with an SMS instead are covered: the next incoming SMS that
-  mentions a balance within five minutes is used. With `SMSMONSTER_BALANCE_CHECK=true` this happens on its own after
-  every `SMSMONSTER_BALANCE_CHECK_MESSAGES` sent SMS and at least every `SMSMONSTER_BALANCE_CHECK_INTERVAL` seconds;
-  a failed query is retried after 15 minutes. The balance belongs to the SIM: it is forgotten when another SIM is
-  inserted.
+- **Balance**: the *Balance* button (or `POST /api/modems/{id}/balance`) sends the carrier's first ticked `balance`
+  code and reads the amount from the reply. Networks that answer with an SMS instead are covered: the next incoming
+  SMS that mentions a balance within five minutes is used. With `SMSMONSTER_BALANCE_CHECK=true` this happens on its
+  own after every `SMSMONSTER_BALANCE_CHECK_MESSAGES` sent SMS and at least every `SMSMONSTER_BALANCE_CHECK_INTERVAL`
+  seconds; a failed query is retried after 15 minutes. The balance belongs to the SIM: it is forgotten when another
+  SIM is inserted.
 
 ## Home Assistant add-on
 
@@ -205,7 +210,7 @@ All endpoints return JSON. With a token configured send `Authorization: Bearer <
 | `POST /api/modems/{id}/ussd` | `{"code": "*100#"}` USSD query |
 | `POST /api/modems/{id}/balance` | Query the prepaid balance now → `{"balance": 12.34, "currency": "EUR", "text": "…", "code": "*100#", "modem": {…}}` |
 | `GET /api/ussd-codes` | All codes (built-in and your own) plus the carrier list |
-| `POST /api/ussd-codes` · `PATCH/DELETE /api/ussd-codes/{id}` | `{"carrier": "de-telekom" or "*", "kind": "balance|topup|number|data|info|other", "label": "…", "code": "*123#"}`; deleting a built-in code hides it |
+| `POST /api/ussd-codes` · `PATCH/DELETE /api/ussd-codes/{id}` | `{"carrier": "de-telekom" or "*", "kind": "balance|topup|number|data|info|other", "label": "…", "code": "*123#", "unverified": false}`; `"unverified": true` keeps a code out of the defaults; deleting a built-in code hides it |
 | `POST /api/ussd-codes/reset` | `{"carrier": "de-telekom"}` restores that carrier's built-in codes |
 | `POST /api/modems/{id}/restart` | Re-open and re-initialise the modem |
 | `POST /api/modems/{id}/ignore` | Close the port and never scan it again (for serial devices that are not modems) |

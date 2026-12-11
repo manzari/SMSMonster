@@ -23,16 +23,25 @@ class Carrier:
     country: str
     plmns: tuple[str, ...] = ()
     match: tuple[str, ...] = ()  # regexes for the SIM's provider name / network name; empty = compare with name
-    codes: tuple[tuple[str, str, str, str], ...] = ()  # (key, kind, label, code)
+    codes: tuple[tuple, ...] = ()  # (key, kind, label, code[, unverified])
 
 
-def _codes(balance: str | None, topup: str | None = None, *extra: tuple[str, str, str, str]):
+def _topup(code: str):
+    return ("topup", "topup", "Top up with voucher", code)
+
+
+def _codes(balance: str | None, topup: str | None = None, *extra: tuple):
     out = []
     if balance:
         out.append(("balance", "balance", "Balance", balance))
     if topup:
-        out.append(("topup", "topup", "Top up with voucher", topup))
+        out.append(_topup(topup))
     return tuple(out) + extra
+
+
+def _unsure(*codes: tuple):
+    """Weakly sourced codes: listed, but no default (no quick button, no balance checks) until the user accepts them."""
+    return tuple(c[:4] + (True,) for c in codes)
 
 
 _VALIDITY = ("validity", "info", "Credit validity", "*102#")
@@ -46,23 +55,23 @@ _D = _O + ("26223",)  # Drillisch brands: older SIMs on o2, newer ones on 1&1
 
 
 def _old(balance: str, topup: str, note: str = "older SIMs"):
-    """A second, conflicting pair of codes: listed, but never used for automatic checks."""
-    return (("balance2", "other", f"Balance ({note})", balance), ("topup2", "topup", f"Top up with voucher ({note})", topup))
+    """A second, conflicting pair of codes."""
+    return _unsure(("balance2", "balance", f"Balance ({note})", balance), ("topup2", "topup", f"Top up with voucher ({note})", topup))
 
 
 # Network operators first: the first carrier of a PLMN is the fallback when no brand name matches.
-# Codes come from the providers' help pages and from comparison sites; the less certain ones are marked in the README.
+# Codes come from the providers' help pages and from comparison sites; _unsure marks single-source, inferred and conflicting ones.
 GERMANY = (
     Carrier("de-telekom", "Telekom", "DE", _T, (r"telekom", r"t-mobile"), _codes(
-        "*100#", "*101*CODE#", _MINUTES, _NUMBER,
-        ("debit15", "topup", "Top up 15 EUR by direct debit (PIN2)", "*102*PIN*1#"),
-        ("debit30", "topup", "Top up 30 EUR by direct debit (PIN2)", "*102*PIN*2#"),
-        ("debit50", "topup", "Top up 50 EUR by direct debit (PIN2)", "*102*PIN*3#"))),
+        "*100#", "*101*CODE#", _MINUTES, _NUMBER, *_unsure(
+            ("debit15", "topup", "Top up 15 EUR by direct debit (PIN2)", "*102*PIN*1#"),
+            ("debit30", "topup", "Top up 30 EUR by direct debit (PIN2)", "*102*PIN*2#"),
+            ("debit50", "topup", "Top up 50 EUR by direct debit (PIN2)", "*102*PIN*3#")))),
     Carrier("de-congstar", "congstar", "DE", _T, (r"congstar",), _codes("*100#", "*101*CODE#", _MINUTES, _SMS)),
-    Carrier("de-ja-mobil", "ja! mobil", "DE", _T, (r"ja!?\s*mobil",), _codes("*100#", "*101*CODE#")),
-    Carrier("de-penny-mobil", "Penny Mobil", "DE", _T, (r"penny",), _codes("*100#", "*101*CODE#")),
+    Carrier("de-ja-mobil", "ja! mobil", "DE", _T, (r"ja!?\s*mobil",), _codes("*100#", None, *_unsure(_topup("*101*CODE#")))),
+    Carrier("de-penny-mobil", "Penny Mobil", "DE", _T, (r"penny",), _codes("*100#", None, *_unsure(_topup("*101*CODE#")))),
     Carrier("de-edeka-smart", "EDEKA smart", "DE", _T, (r"edeka",), _codes("*100#", "*101*CODE#", _MINUTES, _SMS, _NUMBER)),
-    Carrier("de-norma-connect", "NORMA Connect", "DE", _T, (r"norma",), _codes("*100#", "*101*CODE#")),
+    Carrier("de-norma-connect", "NORMA Connect", "DE", _T, (r"norma",), _codes("*100#", None, *_unsure(_topup("*101*CODE#")))),
     Carrier("de-kaufland-mobil", "Kaufland mobil", "DE", _T, (r"kaufland",), _codes("*144#")),
     Carrier("de-vodafone", "Vodafone", "DE", _V, (r"vodafone", r"callya"), _codes(
         "*106#", "*100*CODE#", ("menu", "other", "Balance (may open a menu)", "*100#"), ("lastcall", "info", "Cost of last call", "*102#"),
@@ -71,33 +80,34 @@ GERMANY = (
     Carrier("de-lidl-connect", "LIDL Connect", "DE", _V, (r"lidl",), _codes("*100#", "*100*CODE#")),
     Carrier("de-fyve", "FYVE", "DE", _V, (r"fyve",), _codes("*100#", "*100*CODE#")),
     Carrier("de-rossmann-mobil", "ROSSMANN mobil", "DE", _V, (r"rossmann",), _codes("*100#", "*100*CODE#")),
-    Carrier("de-mobi", "mobi", "DE", _V, (r"^mobi$",), _codes("*100#")),
+    Carrier("de-mobi", "mobi", "DE", _V, (r"^mobi$",), _unsure(*_codes("*100#"))),
     Carrier("de-klarmobil", "klarmobil", "DE", _V + _T, (r"klarmobil",), _codes("*100#")),
     Carrier("de-o2", "o2", "DE", _O, (r"\bo2\b",), _codes(
         "*101#", "*103*CODE#", _VALIDITY, ("options", "data", "Data volume and options", "*104#"),
         ("bonus", "info", "Bonus balance (o2 Freikarte)", "*105#"), ("tariff", "info", "Tariff info", "*107#"),
-        ("usage", "info", "Usage overview", "*140#"), ("datause", "data", "Data used this month", "*143#"), _NUMBER)),
+        ("usage", "info", "Usage overview", "*140#"), ("datause", "data", "Data used this month", "*143#"), *_unsure(_NUMBER))),
     Carrier("de-aldi-talk", "ALDI TALK", "DE", _O, (r"aldi", r"medion"), _codes(
-        "*100#", "*104*CODE#", _VALIDITY, ("number", "number", "Own number", "*103#"))),
+        "*100#", None, _VALIDITY, ("number", "number", "Own number", "*103#"), *_unsure(_topup("*104*CODE#")))),
     Carrier("de-blau", "Blau", "DE", _O, (r"\bblau",), _codes("*101#", "*103*CODE#", _VALIDITY, *_old("*100#", "*104*CODE#"))),
     Carrier("de-fonic", "FONIC", "DE", _O, (r"fonic", r"netzclub"), _codes("*101#", "*103*CODE#")),
     Carrier("de-tchibo-mobil", "Tchibo MOBIL", "DE", _O, (r"tchibo",), _codes("*101#", "*103*CODE#")),
-    Carrier("de-ortel-mobile", "Ortel Mobile", "DE", _O, (r"ortel",), _codes("*101#", "*103*CODE#", *_old("*100#", "*104*CODE#", "alternative"))),
+    Carrier("de-ortel-mobile", "Ortel Mobile", "DE", _O, (r"ortel",),
+            _unsure(*_codes("*101#", "*103*CODE#")) + _old("*100#", "*104*CODE#", "alternative")),
     Carrier("de-nettokom", "NettoKOM", "DE", _O, (r"netto",), _codes("*100#", "*104*CODE#", _VALIDITY)),
-    Carrier("de-ay-yildiz", "AY YILDIZ", "DE", _O, (r"ay\s*yildiz",), _codes("*100#", "*104*CODE#")),
-    Carrier("de-whatsapp-sim", "WhatsApp SIM", "DE", _O, (r"whatsapp",), _codes("*100#", "*103*CODE#")),
+    Carrier("de-ay-yildiz", "AY YILDIZ", "DE", _O, (r"ay\s*yildiz",), _codes("*100#", None, *_unsure(_topup("*104*CODE#")))),
+    Carrier("de-whatsapp-sim", "WhatsApp SIM", "DE", _O, (r"whatsapp",), _unsure(*_codes("*100#", "*103*CODE#"))),
     Carrier("de-lebara", "Lebara", "DE", ("26214",), (r"lebara",), _codes("*141#", "*131*CODE#")),
     Carrier("de-lycamobile", "Lycamobile", "DE", ("26243",), (r"lyca",), _codes("*131#", "*131*CODE#")),
-    Carrier("de-sipgate", "sipgate", "DE", ("26212", "26222"), (r"sipgate", r"simquadrat"), _codes("*100#")),
-    Carrier("de-1und1", "1&1", "DE", ("26223",) + _V, (r"1\s*(&|und)\s*1", r"willkommen"), _codes("*100#")),
+    Carrier("de-sipgate", "sipgate", "DE", ("26212", "26222"), (r"sipgate", r"simquadrat"), _unsure(*_codes("*100#"))),
+    Carrier("de-1und1", "1&1", "DE", ("26223",) + _V, (r"1\s*(&|und)\s*1", r"willkommen"), _unsure(*_codes("*100#"))),
     Carrier("de-smartmobil", "smartmobil.de", "DE", _D, (r"smartmobil",), _codes("*100#")),
     Carrier("de-discotel", "discoTEL", "DE", _D, (r"discotel",), _codes("*101#")),
     Carrier("de-yourfone", "yourfone", "DE", _D, (r"yourfone",), _codes("*101#")),
-    Carrier("de-winsim", "winSIM", "DE", _D, (r"winsim",), _codes("*100#", "*103*CODE#")),
+    Carrier("de-winsim", "winSIM", "DE", _D, (r"winsim",), _unsure(*_codes("*100#", "*103*CODE#"))),
     Carrier("de-free-prepaid", "free-prepaid", "DE", _D, (r"free.?prepaid",), _codes("*100#")),
 )
 
-# Standard GSM service codes (3GPP TS 22.030), offered for every SIM; the network decides whether it takes them over USSD.
+# Standard GSM service codes (3GPP TS 22.030) for every SIM; unverified, since a network may not take them over USSD.
 GENERIC = (
     ("cf-status", "info", "Call forwarding: status", "*#21#"),
     ("cf-off", "other", "Turn off all call forwarding", "##002#"),
@@ -137,9 +147,10 @@ def _load_world() -> tuple[dict[str, str], tuple[Carrier, ...]]:
 _countries, _world = _load_world()
 COUNTRIES: dict[str, str] = {"DE": "Germany", **_countries}
 CARRIERS: dict[str, Carrier] = {c.id: c for c in GERMANY + _world}
-BUILTIN: list[dict] = [{"id": f"{c.id}.{key}", "carrier": c.id, "kind": kind, "label": label, "code": code}
-                       for c in CARRIERS.values() for key, kind, label, code in c.codes]
-BUILTIN += [{"id": f"any.{key}", "carrier": ANY, "kind": kind, "label": label, "code": code} for key, kind, label, code in GENERIC]
+BUILTIN: list[dict] = [{"id": f"{c.id}.{key}", "carrier": c.id, "kind": kind, "label": label, "code": code, "unverified": bool(unsure)}
+                       for c in CARRIERS.values() for key, kind, label, code, *unsure in c.codes]
+BUILTIN += [{"id": f"any.{key}", "carrier": ANY, "kind": kind, "label": label, "code": code, "unverified": True}
+            for key, kind, label, code in GENERIC]
 _BY_PLMN: dict[str, list[Carrier]] = {}
 _BY_MCC: dict[str, list[Carrier]] = {}
 for _c in CARRIERS.values():
@@ -189,18 +200,20 @@ def merge_codes(rows: list[dict]) -> list[dict]:
         if r is None:
             out.append({**b, "builtin": True, "modified": False})
         elif not r["deleted"]:
-            out.append({**b, "kind": r["kind"], "label": r["label"], "code": r["code"], "builtin": True, "modified": True})
+            out.append({**b, "kind": r["kind"], "label": r["label"], "code": r["code"], "unverified": bool(r.get("unverified")),
+                        "builtin": True, "modified": True})
     for r in by_id.values():
         if not r["deleted"]:
             out.append({"id": r["id"], "carrier": r["carrier"], "kind": r["kind"], "label": r["label"], "code": r["code"],
-                        "builtin": False, "modified": False})
+                        "unverified": bool(r.get("unverified")), "builtin": False, "modified": False})
     return out
 
 
 def balance_code(codes: list[dict], carrier: str | None) -> str | None:
+    """The carrier's first runnable balance code that is not unverified, else one offered for every SIM."""
     for bucket in (carrier, ANY):
         for c in codes:
-            if bucket and c["carrier"] == bucket and c["kind"] == "balance" and RUN_RE.fullmatch(c["code"]):
+            if bucket and c["carrier"] == bucket and c["kind"] == "balance" and not c.get("unverified") and RUN_RE.fullmatch(c["code"]):
                 return c["code"]
     return None
 

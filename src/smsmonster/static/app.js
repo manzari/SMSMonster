@@ -165,7 +165,7 @@ const RUNNABLE = /^[0-9*#+]+$/;
 const codesFor = (carrier) => S.codes.filter((c) => c.carrier === carrier || c.carrier === '*');
 function balanceCode(m) {
   for (const bucket of [m.carrier, '*']) {
-    const c = bucket && S.codes.find((x) => x.carrier === bucket && x.kind === 'balance' && RUNNABLE.test(x.code));
+    const c = bucket && S.codes.find((x) => x.carrier === bucket && x.kind === 'balance' && !x.unverified && RUNNABLE.test(x.code));
     if (c) return c.code;
   }
   return null;
@@ -282,11 +282,17 @@ function renderQuick() {
   sel.firstElementChild.textContent = 'Detect automatically' + (m.carrier_manual ? '' : ' (' + (m.carrier_name || 'unknown carrier') + ')');
   sel.value = m.carrier_manual ? m.carrier : '';
   const codes = codesFor(m.carrier);
-  const std = codes.filter((c) => c.carrier === '*' && c.builtin); // the same for every SIM: kept out of the way
-  const own = codes.filter((c) => !std.includes(c));
+  const own = codes.filter((c) => !c.unverified);
+  const std = codes.filter((c) => c.unverified && c.carrier === '*' && c.builtin); // the same for every SIM: kept out of the way
+  const unsure = codes.filter((c) => c.unverified && !std.includes(c));
   const btn = (c) => h('button', { type: 'button', class: 'btn sm', title: c.kind, onclick: () => useCode(c.code) }, c.label, h('code', {}, c.code));
-  $('ussd-quick').replaceChildren(...(own.length ? own.map(btn)
-    : [h('span', { class: 'muted' }, 'No codes for this carrier yet. Pick the carrier above or add your own under Edit codes.')]));
+  $('ussd-quick').replaceChildren(...(own.length ? own.map(btn) : [h('span', { class: 'muted' }, unsure.length
+    ? 'No verified codes for this carrier. Try an unverified one below or add your own under Edit codes.'
+    : 'No codes for this carrier yet. Pick the carrier above or add your own under Edit codes.')]));
+  $('ussd-unsure').hidden = !unsure.length;
+  $('ussd-unsure-sum').textContent = 'Unverified codes (' + unsure.length + ')';
+  if (!own.length) $('ussd-unsure').open = true;
+  $('ussd-unsure-list').replaceChildren(...unsure.map(btn));
   $('ussd-any').hidden = !std.length;
   $('ussd-any-list').replaceChildren(...std.map(btn));
   $('ussd-reset').hidden = !S.carriers.some((c) => c.id === m.carrier);
@@ -308,7 +314,15 @@ function codeRow(c) {
     el.addEventListener('change', save);
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.blur(); });
   }
-  return h('li', { class: 'code-row' }, kind, label, code, h('button', { type: 'button', class: 'btn sm danger', title: 'Delete this code', 'aria-label': 'Delete ' + c.label, onclick: async () => {
+  const on = h('input', { type: 'checkbox', checked: !c.unverified, title: 'Default: gets a button and may be used for balance checks', 'aria-label': 'Use ' + c.label + ' as a default' });
+  on.addEventListener('change', async () => {
+    try {
+      Object.assign(c, await api(path, { method: 'PATCH', body: { unverified: !on.checked } }));
+      codesChanged();
+    } catch { on.checked = !c.unverified; }
+    on.parentElement.classList.toggle('off', !!c.unverified);
+  });
+  return h('li', { class: 'code-row' + (c.unverified ? ' off' : '') }, on, kind, label, code, h('button', { type: 'button', class: 'btn sm danger', title: 'Delete this code', 'aria-label': 'Delete ' + c.label, onclick: async () => {
     try { await api(path, { method: 'DELETE' }); S.codes = S.codes.filter((x) => x !== c); codesChanged(); renderEditor(); } catch {}
   } }, '×'));
 }
@@ -321,6 +335,7 @@ function openUssd(m) {
   $('ussd-out').textContent = '';
   $('ussd-editor').hidden = true;
   $('ussd-edit').setAttribute('aria-expanded', 'false');
+  $('ussd-unsure').open = false;
   renderQuick();
   renderEditor();
   $('dlg-ussd').showModal();

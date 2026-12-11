@@ -19,6 +19,9 @@ def test_catalogue_is_consistent():
         assert c.country in carriers.COUNTRIES and all(p.isdigit() and len(p) in (5, 6) for p in c.plmns), c
     assert len(carriers.CARRIERS) > 100 and "at-hot" in carriers.CARRIERS  # bundled world data is loaded
     assert not any(c.country == "DE" for c in carriers.CARRIERS.values() if not c.match)  # Germany is curated only
+    unsure = {b["id"] for b in carriers.BUILTIN if b["unverified"]}
+    assert {"de-1und1.balance", "de-blau.balance2", "de-telekom.debit15", "de-aldi-talk.topup", "any.cf-status"} <= unsure
+    assert not unsure & {"de-telekom.balance", "de-vodafone.balance", "de-o2.balance", "de-aldi-talk.balance", "at-hot.balance"}
 
 
 def test_detect_german_carriers():
@@ -85,19 +88,28 @@ def test_merge_codes_and_balance_code():
     assert carriers.balance_code(builtin, None) is None
     assert carriers.balance_code(builtin, "ng-glo-mobile") is None  # its balance code opens a menu
     assert carriers.balance_code(builtin, "de-blau") == "*101#"  # not the older-SIM alternative
+    assert carriers.balance_code(builtin, "de-1und1") is None  # unverified codes are never picked on their own
+    assert carriers.balance_code(builtin, "de-ortel-mobile") is None
     std = [c for c in builtin if c["carrier"] == "*"]
     assert {"id": "any.cf-status", "carrier": "*", "kind": "info", "label": "Call forwarding: status", "code": "*#21#",
-            "builtin": True, "modified": False} in std and not any(c["kind"] == "balance" for c in std)
+            "unverified": True, "builtin": True, "modified": False} in std and not any(c["kind"] == "balance" for c in std)
     rows = [
         {"id": "de-telekom.balance", "carrier": "de-telekom", "kind": "balance", "label": "Balance", "code": "*100*1#", "deleted": 0},
         {"id": "de-telekom.topup", "carrier": "de-telekom", "kind": "topup", "label": "x", "code": "*101*CODE#", "deleted": 1},
         {"id": "custom.1", "carrier": "*", "kind": "balance", "label": "Mine", "code": "*777#", "deleted": 0},
+        {"id": "de-1und1.balance", "carrier": "de-1und1", "kind": "balance", "label": "Balance", "code": "*100#", "deleted": 0, "unverified": 0},
+        {"id": "de-blau.balance", "carrier": "de-blau", "kind": "balance", "label": "Balance", "code": "*101#", "deleted": 0, "unverified": 1},
+        {"id": "de-blau.balance2", "carrier": "de-blau", "kind": "balance", "label": "Balance (older SIMs)", "code": "*100#", "deleted": 0,
+         "unverified": 0},
     ]
     merged = {c["id"]: c for c in carriers.merge_codes(rows)}
     assert merged["de-telekom.balance"]["code"] == "*100*1#" and merged["de-telekom.balance"]["modified"]
     assert "de-telekom.topup" not in merged
-    assert merged["custom.1"]["builtin"] is False
+    assert merged["custom.1"]["builtin"] is False and merged["custom.1"]["unverified"] is False
+    assert merged["de-1und1.balance"]["unverified"] is False and merged["de-blau.balance"]["unverified"] is True
     codes = list(merged.values())
     assert carriers.balance_code(codes, "de-telekom") == "*100*1#"
     assert carriers.balance_code(codes, "de-ay-yildiz") == "*100#"
+    assert carriers.balance_code(codes, "de-1und1") == "*100#"  # accepted by the user
+    assert carriers.balance_code(codes, "de-blau") == "*100#"  # the user swapped the default for the alternative
     assert carriers.balance_code(codes, None) == "*777#"  # the any-carrier bucket is the fallback

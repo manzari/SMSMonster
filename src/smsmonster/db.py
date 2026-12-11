@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS ussd_codes (
     kind TEXT NOT NULL DEFAULT 'other',
     label TEXT NOT NULL,
     code TEXT NOT NULL,
-    deleted INTEGER NOT NULL DEFAULT 0
+    deleted INTEGER NOT NULL DEFAULT 0,
+    unverified INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -90,6 +91,8 @@ class Database:
                          ("balance_checked_at", "TEXT")):
             if col not in cols:
                 self._conn.execute(f"ALTER TABLE modems ADD COLUMN {col} {typ}")
+        if "unverified" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(ussd_codes)")}:
+            self._conn.execute("ALTER TABLE ussd_codes ADD COLUMN unverified INTEGER NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         with self._lock:
@@ -150,10 +153,12 @@ class Database:
     def list_ussd_codes(self) -> list[dict]:
         return self._q("SELECT * FROM ussd_codes ORDER BY rowid")
 
-    def put_ussd_code(self, code_id: str, carrier: str, kind: str, label: str, code: str, deleted: bool = False) -> None:
-        self._exec("INSERT INTO ussd_codes (id, carrier, kind, label, code, deleted) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                   "carrier=excluded.carrier, kind=excluded.kind, label=excluded.label, code=excluded.code, deleted=excluded.deleted",
-                   (code_id, carrier, kind, label, code, 1 if deleted else 0))
+    def put_ussd_code(self, code_id: str, carrier: str, kind: str, label: str, code: str, deleted: bool = False,
+                      unverified: bool = False) -> None:
+        self._exec("INSERT INTO ussd_codes (id, carrier, kind, label, code, deleted, unverified) VALUES (?,?,?,?,?,?,?) "
+                   "ON CONFLICT(id) DO UPDATE SET carrier=excluded.carrier, kind=excluded.kind, label=excluded.label, "
+                   "code=excluded.code, deleted=excluded.deleted, unverified=excluded.unverified",
+                   (code_id, carrier, kind, label, code, 1 if deleted else 0, 1 if unverified else 0))
 
     def delete_ussd_codes(self, ids: list[str]) -> int:
         with self._lock:

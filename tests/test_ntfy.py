@@ -78,3 +78,19 @@ def test_webhook_type_migration(tmp_path):
     db = Database(str(path))
     assert db.list_webhooks()[0]["type"] == "webhook"
     db.close()
+
+
+def test_ussd_codes_unverified_migration(tmp_path):
+    import sqlite3
+
+    from smsmonster.db import Database
+    path = tmp_path / "old.db"
+    c = sqlite3.connect(path)
+    c.execute("CREATE TABLE ussd_codes (id TEXT PRIMARY KEY, carrier TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'other', label TEXT NOT NULL, code TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)")
+    c.execute("INSERT INTO ussd_codes (id, carrier, label, code) VALUES ('custom.1', '*', 'Mine', '*777#')")
+    c.commit(); c.close()
+    db = Database(str(path))
+    assert db.list_ussd_codes()[0]["unverified"] == 0
+    db.put_ussd_code("custom.1", "*", "balance", "Mine", "*777#", unverified=True)
+    assert db.list_ussd_codes()[0]["unverified"] == 1
+    db.close()

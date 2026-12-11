@@ -116,6 +116,11 @@
     <button type="button" class="btn sm" id="ussd-edit" aria-expanded="false" aria-controls="ussd-editor">Edit codes</button>
   </div>
   <div id="ussd-quick" class="quick"></div>
+  <details id="ussd-unsure" class="quick-any" hidden>
+    <summary id="ussd-unsure-sum">Unverified codes</summary>
+    <div id="ussd-unsure-list" class="quick"></div>
+    <p class="muted hint">Weakly sourced, so they may not work. Tick one under Edit codes to make it a default.</p>
+  </details>
   <details id="ussd-any" class="quick-any" hidden>
     <summary>Standard GSM codes (call forwarding, caller ID, call waiting, barring)</summary>
     <div id="ussd-any-list" class="quick"></div>
@@ -128,6 +133,7 @@
   <section id="ussd-editor" class="editor" hidden>
     <ul id="ussd-rows" class="code-rows"></ul>
     <form id="ussd-add" class="code-row">
+      <span></span>
       <select id="ua-kind" aria-label="Kind"></select>
       <input id="ua-label" placeholder="Label" aria-label="Label" maxlength="60" required>
       <input id="ua-code" placeholder="*123*CODE#" aria-label="Code" autocomplete="off" required>
@@ -137,7 +143,7 @@
       <label class="switch"><input type="checkbox" id="ua-any">Add for all carriers</label>
       <button type="button" class="btn sm" id="ussd-reset">Restore defaults</button>
     </div>
-    <p class="muted hint">The first runnable code of kind <code>balance</code> is the one used for balance checks. An upper-case word such as <code>CODE</code> is a blank you fill in before sending.</p>
+    <p class="muted hint">A ticked code is a default: it gets a button, and the first ticked runnable code of kind <code>balance</code> is used for balance checks. Unticked codes stay in the folded lists. An upper-case word such as <code>CODE</code> is a blank you fill in before sending.</p>
   </section>
 </dialog>
 
