@@ -20,13 +20,30 @@ TOPUP = re.compile(r"[0-9*#]*CODE[0-9*#]*")
 
 
 def ussd(gsm, tag, pattern):
-    el = gsm.find(f"{tag}/ussd")
-    if el is None or not el.text:
-        return None
-    code = el.text.strip()
-    if el.get("replacement"):
-        code = code.replace(el.get("replacement"), "CODE")
-    return code if pattern.fullmatch(code) and len(code) <= 40 else None
+    """All USSD codes of one balance-check / balance-top-up block, in file order."""
+    out = []
+    for el in gsm.findall(f"{tag}/ussd"):
+        code = (el.text or "").strip()
+        if el.get("replacement"):
+            code = code.replace(el.get("replacement"), "CODE")
+        if pattern.fullmatch(code) and len(code) <= 40 and code not in out:
+            out.append(code)
+    return out
+
+
+def codes(balance, reply, topup):
+    """[key, kind, label, code] rows: the first balance code is the one automatic checks use."""
+    out = []
+    for i, code in enumerate(balance):
+        if reply:  # the code opens a menu that wants this answer, so it cannot be checked unattended
+            out.append([f"balance{i + 1}" if i else "balance", "other", f"Balance (opens a menu, reply {reply})", code])
+        elif i == 0:
+            out.append(["balance", "balance", "Balance", code])
+        else:
+            out.append([f"balance{i + 1}", "info", "Balance (alternative)", code])
+    for i, code in enumerate(topup):
+        out.append([f"topup{i + 1}" if i else "topup", "topup", "Top up with voucher" + (" (alternative)" if i else ""), code])
+    return out
 
 
 def slug(s):
@@ -49,24 +66,22 @@ def main():
         found = []
         for prov in country.findall("provider"):
             name = (prov.findtext("name") or "").strip()
-            plmns, balance, topup = [], None, None
+            plmns, balance, topup, reply = [], [], [], ""
             for gsm in prov.findall("gsm"):
                 plmns += [n.get("mcc", "") + n.get("mnc", "") for n in gsm.findall("network-id")]
-                balance = balance or ussd(gsm, "balance-check", BALANCE)
-                topup = topup or ussd(gsm, "balance-top-up", TOPUP)
+                balance += [c for c in ussd(gsm, "balance-check", BALANCE) if c not in balance]
+                topup += [c for c in ussd(gsm, "balance-top-up", TOPUP) if c not in topup]
+                reply = reply or (gsm.findtext("balance-check/ussd-response") or "").strip()
             plmns = sorted({p for p in plmns if p.isdigit() and 5 <= len(p) <= 6})
-            if not name or not plmns or not (balance or topup):
+            if not name or not (balance or topup):  # without a PLMN the carrier can only be picked by hand
                 continue
             cid = base = f"{cc}-{slug(name)}"
             n = 2
             while cid in seen:
                 cid, n = f"{base}-{n}", n + 1
             seen.add(cid)
-            entry = {"id": cid, "name": name, "country": cc.upper(), "plmns": plmns}
-            if balance:
-                entry["balance"] = balance
-            if topup:
-                entry["topup"] = topup
+            entry = {"id": cid, "name": name, "country": cc.upper(), "plmns": plmns,
+                     "codes": codes(balance, reply if reply.isdigit() else "", topup)}
             found.append((prov.get("primary") != "true", entry))
         if found:
             countries[cc.upper()] = (country.findtext("name") or cc.upper()).strip()

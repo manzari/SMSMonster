@@ -282,9 +282,13 @@ function renderQuick() {
   sel.firstElementChild.textContent = 'Detect automatically' + (m.carrier_manual ? '' : ' (' + (m.carrier_name || 'unknown carrier') + ')');
   sel.value = m.carrier_manual ? m.carrier : '';
   const codes = codesFor(m.carrier);
-  $('ussd-quick').replaceChildren(...(codes.length
-    ? codes.map((c) => h('button', { type: 'button', class: 'btn sm', title: c.kind, onclick: () => useCode(c.code) }, c.label, h('code', {}, c.code)))
+  const std = codes.filter((c) => c.carrier === '*' && c.builtin); // the same for every SIM: kept out of the way
+  const own = codes.filter((c) => !std.includes(c));
+  const btn = (c) => h('button', { type: 'button', class: 'btn sm', title: c.kind, onclick: () => useCode(c.code) }, c.label, h('code', {}, c.code));
+  $('ussd-quick').replaceChildren(...(own.length ? own.map(btn)
     : [h('span', { class: 'muted' }, 'No codes for this carrier yet. Pick the carrier above or add your own under Edit codes.')]));
+  $('ussd-any').hidden = !std.length;
+  $('ussd-any-list').replaceChildren(...std.map(btn));
   $('ussd-reset').hidden = !S.carriers.some((c) => c.id === m.carrier);
 }
 function codeRow(c) {

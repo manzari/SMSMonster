@@ -98,12 +98,22 @@ top-up with a voucher) is put into the input with the blank selected instead of 
 - **Carrier detection**: the SIM's service provider name (`AT+CSPN?`) picks the brand (congstar, ALDI TALK, LIDL
   Connect, …); without a usable name the network operator that owns the IMSI's MCC/MNC is assumed. Resellers that
   share their host's SIM numbering can look like the host, so the dialog lets you pin the carrier by hand.
-- **Codes**: Germany is maintained by hand in `src/smsmonster/carriers.py` (Telekom, congstar, ja! mobil, Penny,
-  EDEKA smart, NORMA Connect, Kaufland mobil, Vodafone, otelo, LIDL Connect, FYVE, ROSSMANN mobil, o2, ALDI TALK, Blau,
-  FONIC, Tchibo, Ortel, NettoKOM, AY YILDIZ, Lebara, Lycamobile). Balance and top-up codes for other countries are
-  generated from GNOME's public-domain [mobile-broadband-provider-info](https://gitlab.gnome.org/GNOME/mobile-broadband-provider-info)
-  into `src/smsmonster/ussd_world.json` (`scripts/update-ussd-world.py`); that data is community maintained and
-  partly dated. Providers change codes without notice, so treat every default as a starting point.
+- **Codes for Germany** are maintained by hand in `src/smsmonster/carriers.py`: Telekom, congstar, ja! mobil, Penny
+  Mobil, EDEKA smart, NORMA Connect, Kaufland mobil, klarmobil, Vodafone, otelo, LIDL Connect, FYVE, ROSSMANN mobil,
+  mobi, o2, ALDI TALK, Blau, FONIC, Tchibo, Ortel, NettoKOM, AY YILDIZ, WhatsApp SIM, Lebara, Lycamobile, sipgate, 1&1
+  and the Drillisch brands smartmobil, discoTEL, yourfone, winSIM and free-prepaid. Telekom, Vodafone, o2, FONIC, FYVE,
+  ROSSMANN mobil and EDEKA smart publish their codes; the rest comes from comparison sites. Least certain are the
+  codes of WhatsApp SIM, winSIM, mobi, sipgate and 1&1, the top-ups of ALDI TALK and AY YILDIZ, Telekom's direct-debit
+  top-ups, and everything marked "alternative" or "older SIMs" (sources disagree there).
+- **Codes for other countries** are every USSD balance and top-up code in GNOME's public-domain
+  [mobile-broadband-provider-info](https://gitlab.gnome.org/GNOME/mobile-broadband-provider-info), generated into
+  `src/smsmonster/ussd_world.json` by `scripts/update-ussd-world.py`. That data is community maintained and partly
+  dated.
+- **Standard GSM codes** (call forwarding, caller ID, call waiting, barring) are offered for every SIM in a folded
+  section. They are defined for handsets; whether a network also accepts them over a modem's USSD channel varies.
+- Providers change codes without notice, so treat every default as a starting point. Two other open collections are
+  not bundled because their terms do not fit this MIT project: adim86/ussd (Nigeria) has no license, and
+  netersoft/ussd-codes (West and Central Africa) is GPL-3.0 with CC BY-SA 4.0 content.
 - **Editing**: *Edit codes* changes, hides or adds codes per carrier or for all carriers. Your changes are stored
   in the database on top of the built-in list, so updated defaults still reach codes you did not touch;
   *Restore defaults* drops your changes to a carrier's built-in codes.

@@ -116,6 +116,10 @@
     <button type="button" class="btn sm" id="ussd-edit" aria-expanded="false" aria-controls="ussd-editor">Edit codes</button>
   </div>
   <div id="ussd-quick" class="quick"></div>
+  <details id="ussd-any" class="quick-any" hidden>
+    <summary>Standard GSM codes (call forwarding, caller ID, call waiting, barring)</summary>
+    <div id="ussd-any-list" class="quick"></div>
+  </details>
   <form id="ussd-form" class="inline">
     <input id="ussd-code" placeholder="*100#" autocomplete="off" aria-label="USSD code" required>
     <button class="btn primary">Query</button>
