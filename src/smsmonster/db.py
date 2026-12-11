@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS modems (
     name TEXT,
     phone_number TEXT,
     iccid TEXT, imsi TEXT, model TEXT, firmware TEXT,
-    first_seen TEXT, last_seen TEXT
+    first_seen TEXT, last_seen TEXT,
+    carrier TEXT,
+    balance REAL, balance_currency TEXT, balance_text TEXT, balance_checked_at TEXT
 );
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,6 +54,14 @@ CREATE TABLE IF NOT EXISTS webhooks (
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ussd_codes (
+    id TEXT PRIMARY KEY,
+    carrier TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'other',
+    label TEXT NOT NULL,
+    code TEXT NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -75,6 +85,11 @@ class Database:
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(webhooks)")}
         if "type" not in cols:
             self._conn.execute("ALTER TABLE webhooks ADD COLUMN type TEXT NOT NULL DEFAULT 'webhook'")
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(modems)")}
+        for col, typ in (("carrier", "TEXT"), ("balance", "REAL"), ("balance_currency", "TEXT"), ("balance_text", "TEXT"),
+                         ("balance_checked_at", "TEXT")):
+            if col not in cols:
+                self._conn.execute(f"ALTER TABLE modems ADD COLUMN {col} {typ}")
 
     def close(self) -> None:
         with self._lock:
@@ -115,6 +130,34 @@ class Database:
     def update_modem_settings(self, modem_id: str, name: str | None, phone_number: str | None) -> dict | None:
         self._exec("UPDATE modems SET name=?, phone_number=? WHERE id=?", (name, phone_number, modem_id))
         return self.get_modem(modem_id)
+
+    def reset_modem_sim(self, modem_id: str) -> None:
+        self._exec("UPDATE modems SET carrier=NULL, balance=NULL, balance_currency=NULL, balance_text=NULL, balance_checked_at=NULL WHERE id=?",
+                   (modem_id,))
+
+    def set_modem_carrier(self, modem_id: str, carrier: str | None) -> None:
+        self._exec("UPDATE modems SET carrier=? WHERE id=?", (carrier, modem_id))
+
+    def update_modem_balance(self, modem_id: str, balance: float | None, currency: str | None, text: str, checked_at: str) -> None:
+        self._exec("UPDATE modems SET balance=?, balance_currency=?, balance_text=?, balance_checked_at=? WHERE id=?",
+                   (balance, currency, text, checked_at, modem_id))
+
+    def count_sent_since(self, modem_id: str, since_iso: str) -> int:
+        row = self._one("SELECT COUNT(*) AS n FROM messages WHERE direction='out' AND modem_id=? AND sent_at>?", (modem_id, since_iso))
+        return row["n"] if row else 0
+
+    # ---- USSD codes: user-added codes plus edits/tombstones of built-in ones (same id as the built-in) ----
+    def list_ussd_codes(self) -> list[dict]:
+        return self._q("SELECT * FROM ussd_codes ORDER BY rowid")
+
+    def put_ussd_code(self, code_id: str, carrier: str, kind: str, label: str, code: str, deleted: bool = False) -> None:
+        self._exec("INSERT INTO ussd_codes (id, carrier, kind, label, code, deleted) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                   "carrier=excluded.carrier, kind=excluded.kind, label=excluded.label, code=excluded.code, deleted=excluded.deleted",
+                   (code_id, carrier, kind, label, code, 1 if deleted else 0))
+
+    def delete_ussd_codes(self, ids: list[str]) -> int:
+        with self._lock:
+            return sum(self._conn.execute("DELETE FROM ussd_codes WHERE id=?", (i,)).rowcount for i in ids)
 
     # ---- ignored serial devices ----
     def list_ignored_devices(self) -> list[dict]:

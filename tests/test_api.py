@@ -88,6 +88,59 @@ def test_at_and_ussd_endpoints(client):
     assert r.json()["text"] == "Your balance is 5.00 EUR"
 
 
+def test_carrier_and_balance(client, fake, db):
+    url = "/api/modems/861234567890123"
+    m = client.get(url).json()
+    assert (m["carrier"], m["carrier_name"], m["carrier_manual"], m["balance"]) == ("de-telekom", "Telekom", False, None)
+    fake.ussd_reply = '+CUSD: 0,"Ihr Guthaben: 12,34 EUR",15'
+    r = client.post(url + "/balance")
+    assert r.status_code == 200
+    assert (r.json()["code"], r.json()["balance"], r.json()["currency"]) == ("*100#", 12.34, "EUR")
+    assert r.json()["modem"]["balance"] == 12.34 and client.get(url).json()["balance_checked_at"]
+    client.patch(url, json={"name": "Office", "phone_number": "+4915112345678"})
+    r = client.patch(url, json={"carrier": "de-kaufland-mobil"})
+    assert r.json()["carrier"] == "de-kaufland-mobil" and r.json()["carrier_manual"] is True
+    assert r.json()["name"] == "Office" and r.json()["phone_number"] == "+4915112345678"  # untouched by a partial update
+    assert db.get_modem("861234567890123")["carrier"] == "de-kaufland-mobil"
+    assert client.post(url + "/balance").status_code == 200 and fake.ussd[-1] == "*144#"
+    assert client.patch(url, json={"carrier": "nope"}).status_code == 400
+    assert client.patch(url, json={"carrier": ""}).json()["carrier"] == "de-telekom"
+    assert client.delete("/api/ussd-codes/de-telekom.balance").status_code == 204
+    assert client.post(url + "/balance").status_code == 409
+
+
+def test_ussd_codes_crud(client):
+    listed = client.get("/api/ussd-codes").json()
+    codes = {c["id"]: c for c in listed["codes"]}
+    assert codes["de-telekom.balance"] == {"id": "de-telekom.balance", "carrier": "de-telekom", "kind": "balance", "label": "Balance",
+                                           "code": "*100#", "builtin": True, "modified": False}
+    assert {"id": "de-telekom", "name": "Telekom", "country": "DE"} in listed["carriers"]
+    assert listed["countries"]["DE"] == "Germany" and "balance" in listed["kinds"]
+    r = client.patch("/api/ussd-codes/de-telekom.balance", json={"code": "*100*1#", "carrier": "de-o2"})
+    assert r.status_code == 200
+    assert (r.json()["code"], r.json()["label"], r.json()["carrier"], r.json()["modified"]) == ("*100*1#", "Balance", "de-telekom", True)
+    assert client.patch("/api/ussd-codes/de-telekom.balance", json={"code": "rm -rf"}).status_code == 400
+    assert client.patch("/api/ussd-codes/de-telekom.balance", json={"kind": "bogus"}).status_code == 400
+    assert client.patch("/api/ussd-codes/nope", json={"code": "*1#"}).status_code == 404
+    r = client.post("/api/ussd-codes", json={"carrier": "de-telekom", "kind": "data", "label": "Data left", "code": "*123#"})
+    assert r.status_code == 201 and r.json()["builtin"] is False
+    cid = r.json()["id"]
+    assert client.post("/api/ussd-codes", json={"carrier": "*", "label": "Voucher", "code": "*1*CODE#"}).json()["kind"] == "other"
+    assert client.post("/api/ussd-codes", json={"carrier": "nope", "label": "x", "code": "*1#"}).status_code == 400
+    assert client.post("/api/ussd-codes", json={"carrier": "*", "label": "", "code": "*1#"}).status_code == 400
+    assert client.post("/api/ussd-codes", json={"carrier": "*", "label": "x", "code": "CODE"}).status_code == 400
+    assert client.delete("/api/ussd-codes/de-telekom.topup").status_code == 204  # built-in: hidden
+    assert client.delete("/api/ussd-codes/de-telekom.topup").status_code == 404
+    codes = {c["id"]: c for c in client.get("/api/ussd-codes").json()["codes"]}
+    assert "de-telekom.topup" not in codes and codes[cid]["label"] == "Data left"
+    assert codes["de-telekom.balance"]["code"] == "*100*1#"
+    restored = {c["id"]: c for c in client.post("/api/ussd-codes/reset", json={"carrier": "de-telekom"}).json()["codes"]}
+    assert restored["de-telekom.balance"]["code"] == "*100#" and "de-telekom.topup" in restored and cid in restored
+    assert client.delete(f"/api/ussd-codes/{cid}").status_code == 204
+    assert client.delete(f"/api/ussd-codes/{cid}").status_code == 404
+    assert client.post("/api/ussd-codes/reset", json={"carrier": "nope"}).status_code == 404
+
+
 def test_retry_failed(client, db):
     row = db.insert_message(direction="out", modem_id="861234567890123", number="+31641600986", text="x", status="failed", attempts=3)
     r = client.post(f"/api/messages/{row['id']}/retry")

@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
+from . import carriers
 from . import pdu as pdulib
 from .config import Settings
 from .db import Database, now_iso
@@ -78,6 +79,14 @@ class ModemState:
     model: str | None = None
     firmware: str | None = None
     operator: str | None = None
+    spn: str | None = None
+    carrier: str | None = None
+    carrier_name: str | None = None
+    carrier_manual: bool = False
+    balance: float | None = None
+    balance_currency: str | None = None
+    balance_text: str | None = None
+    balance_checked_at: str | None = None
     rssi: int | None = None
     signal_dbm: int | None = None
     signal_percent: int | None = None
@@ -123,6 +132,11 @@ class ModemWorker(threading.Thread):
         self._last_call: tuple[str, float] | None = None
         self._incoming: deque[float] = deque()
         self._throttled = False
+        self._carrier_override: str | None = None
+        self._spn_tries = 0
+        self._sent_since_balance = 0
+        self._next_balance = 0.0
+        self._balance_sms_until = 0.0
 
     # ---------------- public API (any thread) ----------------
     def stop(self) -> None:
@@ -130,6 +144,12 @@ class ModemWorker(threading.Thread):
 
     def request_reconnect(self) -> None:
         self._reconnect = True
+
+    def set_carrier(self, carrier: str | None) -> None:
+        """Pin the SIM's carrier (None = detect it again)."""
+        self._carrier_override = carrier
+        self._resolve_carrier()
+        self._next_balance = 0.0
 
     def submit(self, fn: Callable[["ModemWorker"], object]) -> concurrent.futures.Future:
         fut: concurrent.futures.Future = concurrent.futures.Future()
@@ -210,8 +230,11 @@ class ModemWorker(threading.Thread):
             self._next_sweep = now + self.settings.sweep_interval
             self._sweep_storage()
             self._flush_expired_parts()
-        if self.ready and self.state.registration in ("home", "roaming") and now >= self._next_send:
+        registered = self.ready and self.state.registration in ("home", "roaming")
+        if registered and now >= self._next_send:
             self._send_next()
+        if registered and self.settings.balance_check and now >= self._next_balance and self._balance_due():
+            self._auto_balance()
 
     # ---------------- connection ----------------
     def _connect(self) -> None:
@@ -269,9 +292,18 @@ class ModemWorker(threading.Thread):
         self._command("AT+CLIP=1", ok_on_error=True)
         self._command("AT+CSMP=17,167,0,0", ok_on_error=True)
         num = self._parse_cnum(self._command("AT+CNUM", ok_on_error=True))
+        known = self.db.get_modem(imei)
+        if known and known.get("iccid") and st.iccid and known["iccid"] != st.iccid:
+            self.db.reset_modem_sim(imei)  # another SIM: its carrier and balance are not ours
         row = self.db.upsert_modem(imei, iccid=st.iccid, imsi=st.imsi, model=st.model, firmware=st.firmware)
         st.name = row.get("name") or None
         st.phone_number = row.get("phone_number") or num or None
+        self._carrier_override = row.get("carrier") or None
+        st.balance, st.balance_currency = row.get("balance"), row.get("balance_currency")
+        st.balance_text, st.balance_checked_at = row.get("balance_text"), row.get("balance_checked_at")
+        self._sent_since_balance = self.db.count_sent_since(imei, st.balance_checked_at) if st.balance_checked_at else 0
+        st.spn, self._spn_tries = None, 0
+        self._resolve_carrier()
         if not self._identified:
             self.db.requeue_stuck(imei)
             self._identified = True
@@ -353,8 +385,20 @@ class ModemWorker(threading.Thread):
             st.operator = _clean(m.group(1)) if m else None
         else:
             st.operator = None
+        if st.spn is None and self._spn_tries < 3:  # the SIM may still be busy right after power-up
+            self._spn_tries += 1
+            m = re.search(r'\+CSPN:\s*"([^"]*)"', self._first_line(self._command("AT+CSPN?", ok_on_error=True)))
+            st.spn = (_clean(m.group(1)) or None) if m else None
+        self._resolve_carrier()
         st.last_seen = now_iso()
         self._publish_state()
+
+    def _resolve_carrier(self) -> None:
+        st = self.state
+        c = carriers.CARRIERS.get(self._carrier_override or "")
+        st.carrier_manual = c is not None
+        c = c or carriers.CARRIERS.get(carriers.detect(st.imsi, st.spn, st.operator) or "")
+        st.carrier, st.carrier_name = (c.id, c.name) if c else (None, None)
 
     def _set_status(self, status: str) -> None:
         if self.state.status != status:
@@ -498,6 +542,11 @@ class ModemWorker(threading.Thread):
         self.state.counters["received"] += 1
         log.info("[%s] SMS from %s: %s", self.state.id, _log_safe(number), _log_safe(text, 80))
         self.bus.publish("message.received", msg)
+        if time.monotonic() < self._balance_sms_until:
+            amount, currency = carriers.parse_balance(text, need_keyword=True)
+            if amount is not None:
+                self._balance_sms_until = 0.0
+                self._set_balance(amount, currency, text)
 
     def _on_status_report(self, sms: pdulib.DecodedSms) -> None:
         mr = sms.extra.get("mr")
@@ -535,6 +584,7 @@ class ModemWorker(threading.Thread):
             return
         upd = self.db.update_message(msg["id"], status="sent", sent_at=now_iso(), error=None, reference=ref)
         self.state.counters["sent"] += 1
+        self._sent_since_balance += 1
         log.info("[%s] SMS sent to %s", self.state.id, msg["number"])
         self.bus.publish("message.sent", upd)
         self.bus.publish("message.updated", upd)
@@ -584,9 +634,65 @@ class ModemWorker(threading.Thread):
         raw = self._last_cusd
         if raw is None:
             raise ModemTimeout("no USSD response")
+        end = time.monotonic() + 2
+        while _cusd_open(raw) and time.monotonic() < end:  # the reply text spans several lines
+            line = self._readline(0.3)
+            if line is None:
+                continue
+            if self._is_urc(line) and not line.startswith("+CUSD:"):
+                self._handle_urc(line)
+            else:
+                raw += "\n" + line
         m = re.match(r'\+CUSD:\s*(\d+)(?:,"(.*)"(?:,(\d+))?)?', raw, re.S)
         status, text, dcs = (int(m.group(1)), m.group(2) or "", int(m.group(3) or 0)) if m else (0, raw, 0)
         return {"status": status, "text": _decode_ussd(text, dcs), "raw": raw}
+
+    def job_balance(self, code: str | None = None) -> dict:
+        """Ask the network for the prepaid balance; the reply is kept on the modem even without an amount in it."""
+        code = code or carriers.balance_code(carriers.merge_codes(self.db.list_ussd_codes()), self.state.carrier)
+        if not code:
+            raise ModemError("no balance code known for this carrier")
+        res = self.job_ussd(code)
+        if res["status"] == 1:  # the network opened a menu and waits for input
+            self._command("AT+CUSD=2", ok_on_error=True)
+        amount, currency = carriers.parse_balance(res["text"])
+        self._set_balance(amount, currency, res["text"])
+        # Some networks only acknowledge the request and send the balance as an SMS.
+        self._balance_sms_until = time.monotonic() + 300 if amount is None else 0.0
+        return {"code": code, "balance": amount, "currency": currency, "text": res["text"]}
+
+    def _set_balance(self, amount: float | None, currency: str | None, text: str) -> None:
+        st = self.state
+        st.balance, st.balance_currency = amount, currency
+        st.balance_text, st.balance_checked_at = re.sub(r"\s+", " ", _CTRL.sub(" ", text))[:500].strip(), now_iso()
+        self._sent_since_balance = 0
+        self._next_balance = 0.0
+        if st.imei:
+            self.db.update_modem_balance(st.imei, amount, currency, st.balance_text, st.balance_checked_at)
+        self._publish_state()
+
+    def _balance_due(self) -> bool:
+        s, last = self.settings, self.state.balance_checked_at
+        if not last or (s.balance_check_messages > 0 and self._sent_since_balance >= s.balance_check_messages):
+            return True
+        if s.balance_check_interval <= 0:
+            return False
+        try:
+            return (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds() >= s.balance_check_interval
+        except (ValueError, TypeError):
+            return True
+
+    def _auto_balance(self) -> None:
+        self._next_balance = time.monotonic() + 900  # pause before retrying when there is no code or the query fails
+        code = carriers.balance_code(carriers.merge_codes(self.db.list_ussd_codes()), self.state.carrier)
+        if not code:
+            return
+        try:
+            self.job_balance(code)
+        except ModemGone:
+            raise
+        except ModemError as e:
+            log.warning("[%s] balance check failed: %s", self.state.id, e)
 
     # ---------------- serial primitives ----------------
     def _write(self, data: bytes) -> None:
@@ -695,6 +801,12 @@ def _describe_error(line: str) -> str:
     if val.isdigit() and int(val) in table:
         return f"{kind} error {val}: {table[int(val)]}"
     return f"{kind} error: {val}"
+
+
+def _cusd_open(raw: str) -> bool:
+    """True while the quoted text of a +CUSD line has not been closed (multi-line reply)."""
+    start = raw.find('"')
+    return start >= 0 and not re.search(r'"(,\s*\d+)?\s*$', raw[start + 1:])
 
 
 def _decode_ussd(text: str, dcs: int) -> str:

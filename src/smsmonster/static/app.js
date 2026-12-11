@@ -22,6 +22,7 @@ function h(tag, attrs, ...kids) {
 const S = {
   auth: false, modems: new Map(), msgs: [], filter: 'all', hooks: [], hookEvents: [],
   fresh: new Set(), open: new Set(), tracking: null, atHist: {}, more: false, ignored: [],
+  codes: [], carriers: [], countries: {}, kinds: [],
 };
 
 function toast(msg, err) {
@@ -137,6 +138,8 @@ function modemCard(m) {
     return i;
   };
   const row = (k, v) => (v ? [h('dt', {}, k), h('dd', {}, v)] : []);
+  const balance = m.balance_checked_at && [
+    h('span', { title: m.balance_text || '' }, m.balance != null ? money(m.balance, m.balance_currency) : 'no amount in reply'), ' - ', timeEl(m.balance_checked_at)];
   const c = m.counters || {};
   const ignore = async () => {
     if (!confirm('Ignore ' + (m.device || m.id) + '?\nThe port is closed and never scanned again until you restore it.')) return;
@@ -147,13 +150,35 @@ function modemCard(m) {
       h('button', { class: 'ignore', title: 'Ignore this port (not a modem)', 'aria-label': 'Ignore this port', onclick: ignore }, '\u00d7')),
     h('div', { class: 'edit' }, field('name', 'Name', 'Modem name'), field('phone_number', 'Phone number', 'Phone number')),
     h('div', { class: 'sig' }, bars, m.operator || 'No operator', badge(m.registration || 'unknown', m.registration === 'home' || m.registration === 'roaming' ? 'b-ok' : m.registration === 'denied' ? 'b-bad' : '')),
-    h('dl', {}, row('IMEI', m.imei), row('ICCID', m.iccid), row('Model', [m.model, m.firmware].filter(Boolean).join(' ')), row('Baud', m.baudrate), row('Last seen', m.last_seen && full(m.last_seen))),
+    h('dl', {}, row('Carrier', m.carrier_name), row('Balance', balance), row('IMEI', m.imei), row('ICCID', m.iccid), row('Model', [m.model, m.firmware].filter(Boolean).join(' ')), row('Baud', m.baudrate), row('Last seen', m.last_seen && full(m.last_seen))),
     h('div', { class: 'counts' }, h('span', {}, 'in ', h('b', {}, c.received ?? 0)), h('span', {}, 'out ', h('b', {}, c.sent ?? 0)), h('span', {}, 'failed ', h('b', {}, c.failed ?? 0)), h('span', {}, 'queued ', h('b', {}, m.queued ?? 0))),
     m.last_error ? h('div', { class: 'err' }, m.last_error) : null,
     h('div', { class: 'actions' },
       h('button', { class: 'btn sm', onclick: () => openAt(m) }, 'AT console'),
       h('button', { class: 'btn sm', onclick: () => openUssd(m) }, 'USSD'),
+      balanceCode(m) ? h('button', { class: 'btn sm', title: 'Query the prepaid balance (' + balanceCode(m) + ')', onclick: (e) => checkBalance(m, e.currentTarget) }, 'Balance') : null,
       h('button', { class: 'btn sm', onclick: async () => { try { await api('modems/' + encodeURIComponent(m.id) + '/restart', { method: 'POST' }); toast('Restarting modem'); } catch {} } }, 'Restart')));
+}
+
+const money = (v, cur) => Number(v).toFixed(2) + (cur ? ' ' + cur : '');
+const RUNNABLE = /^[0-9*#+]+$/;
+const codesFor = (carrier) => S.codes.filter((c) => c.carrier === carrier || c.carrier === '*');
+function balanceCode(m) {
+  for (const bucket of [m.carrier, '*']) {
+    const c = bucket && S.codes.find((x) => x.carrier === bucket && x.kind === 'balance' && RUNNABLE.test(x.code));
+    if (c) return c.code;
+  }
+  return null;
+}
+async function checkBalance(m, btn) {
+  btn.blur(); // a focused card is not re-rendered
+  btn.disabled = true;
+  try {
+    const r = await api('modems/' + encodeURIComponent(m.id) + '/balance', { method: 'POST' });
+    upsertModem(r.modem);
+    if (r.balance != null) toast('Balance: ' + money(r.balance, r.currency));
+    else toast('No amount in the reply: ' + (r.text || '(empty)'), true);
+  } catch {} finally { btn.disabled = false; }
 }
 
 function upsertModem(m) {
@@ -228,13 +253,104 @@ $('at-form').addEventListener('submit', async (e) => {
   } catch (err) { hist.push(['e', err.message]); }
   renderAt();
 });
+async function loadCodes() {
+  const r = await api('ussd-codes', { quiet: true });
+  Object.assign(S, { codes: r.codes || [], carriers: r.carriers || [], countries: r.countries || {}, kinds: r.kinds || [] });
+  const groups = new Map();
+  for (const c of S.carriers) groups.set(c.country, [...(groups.get(c.country) || []), c]);
+  $('ussd-carrier').replaceChildren($('ussd-carrier').firstElementChild, ...[...groups].map(([cc, list]) =>
+    h('optgroup', { label: S.countries[cc] || cc }, list.map((c) => h('option', { value: c.id }, c.name)))));
+  $('ua-kind').replaceChildren(...S.kinds.map((k) => h('option', { value: k }, k)));
+  $('ua-kind').value = 'other';
+  codesChanged();
+}
+function codesChanged() {
+  [...S.modems.values()].forEach(upsertModem); // the Balance button depends on the codes
+  if ($('dlg-ussd').open) renderQuick();
+}
+function useCode(code) {
+  const inp = $('ussd-code');
+  inp.value = code;
+  inp.focus();
+  const blank = code.match(/[A-Z]+/);
+  if (blank) inp.setSelectionRange(blank.index, blank.index + blank[0].length);
+  else $('ussd-form').requestSubmit();
+}
+function renderQuick() {
+  const m = ussdModem = S.modems.get(ussdModem.id) || ussdModem;
+  const sel = $('ussd-carrier');
+  sel.firstElementChild.textContent = 'Detect automatically' + (m.carrier_manual ? '' : ' (' + (m.carrier_name || 'unknown carrier') + ')');
+  sel.value = m.carrier_manual ? m.carrier : '';
+  const codes = codesFor(m.carrier);
+  $('ussd-quick').replaceChildren(...(codes.length
+    ? codes.map((c) => h('button', { type: 'button', class: 'btn sm', title: c.kind, onclick: () => useCode(c.code) }, c.label, h('code', {}, c.code)))
+    : [h('span', { class: 'muted' }, 'No codes for this carrier yet. Pick the carrier above or add your own under Edit codes.')]));
+  $('ussd-reset').hidden = !S.carriers.some((c) => c.id === m.carrier);
+}
+function codeRow(c) {
+  const path = 'ussd-codes/' + encodeURIComponent(c.id);
+  const kind = h('select', { 'aria-label': 'Kind' }, S.kinds.map((k) => h('option', { value: k }, k)));
+  kind.value = c.kind;
+  const label = h('input', { value: c.label, maxLength: 60, 'aria-label': 'Label' });
+  const code = h('input', { value: c.code, autocomplete: 'off', 'aria-label': 'Code' });
+  const save = async () => {
+    try {
+      Object.assign(c, await api(path, { method: 'PATCH', body: { kind: kind.value, label: label.value, code: code.value } }));
+      codesChanged();
+      toast('Saved');
+    } catch { kind.value = c.kind; label.value = c.label; code.value = c.code; }
+  };
+  for (const el of [kind, label, code]) {
+    el.addEventListener('change', save);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.blur(); });
+  }
+  return h('li', { class: 'code-row' }, kind, label, code, h('button', { type: 'button', class: 'btn sm danger', title: 'Delete this code', 'aria-label': 'Delete ' + c.label, onclick: async () => {
+    try { await api(path, { method: 'DELETE' }); S.codes = S.codes.filter((x) => x !== c); codesChanged(); renderEditor(); } catch {}
+  } }, '×'));
+}
+function renderEditor() {
+  $('ussd-rows').replaceChildren(...codesFor(ussdModem.carrier).map(codeRow));
+}
 function openUssd(m) {
   ussdModem = m;
   $('ussd-title').textContent = 'USSD query - ' + modemLabel(m.id);
   $('ussd-out').textContent = '';
+  $('ussd-editor').hidden = true;
+  $('ussd-edit').setAttribute('aria-expanded', 'false');
+  renderQuick();
+  renderEditor();
   $('dlg-ussd').showModal();
   $('ussd-code').focus();
 }
+$('ussd-carrier').addEventListener('change', async (e) => {
+  try { upsertModem(await api('modems/' + encodeURIComponent(ussdModem.id), { method: 'PATCH', body: { carrier: e.target.value } })); } catch {}
+  renderQuick();
+  renderEditor();
+});
+$('ussd-edit').addEventListener('click', () => {
+  const ed = $('ussd-editor');
+  ed.hidden = !ed.hidden;
+  $('ussd-edit').setAttribute('aria-expanded', String(!ed.hidden));
+});
+$('ussd-add').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const carrier = $('ua-any').checked ? '*' : ussdModem.carrier || '*';
+  try {
+    S.codes.push(await api('ussd-codes', { method: 'POST', body: { carrier, kind: $('ua-kind').value, label: $('ua-label').value.trim(), code: $('ua-code').value.trim() } }));
+    $('ua-label').value = ''; $('ua-code').value = '';
+    codesChanged();
+    renderEditor();
+  } catch {}
+});
+$('ussd-reset').addEventListener('click', async () => {
+  if (!confirm('Restore the built-in codes of ' + ussdModem.carrier_name + '?\nCodes you added yourself are kept.')) return;
+  try {
+    await api('ussd-codes/reset', { method: 'POST', body: { carrier: ussdModem.carrier } });
+    await loadCodes();
+    renderEditor();
+    toast('Defaults restored');
+  } catch {}
+});
 $('ussd-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const out = $('ussd-out');
@@ -446,7 +562,11 @@ function connect() {
   const parse = (fn) => (ev) => { try { fn(JSON.parse(ev.data)); } catch {} };
   es.addEventListener('hello', () => { backoff = 1000; setConn('on', 'live'); loadModems().catch(() => {}); loadStats(); });
   es.addEventListener('ping', () => setConn('on', 'live'));
-  es.addEventListener('modem.updated', parse((m) => { upsertModem(m); refreshStats(); }));
+  es.addEventListener('modem.updated', parse((m) => {
+    upsertModem(m);
+    refreshStats();
+    if ($('dlg-ussd').open && ussdModem && ussdModem.id === m.id && ussdModem.carrier !== m.carrier) { renderQuick(); renderEditor(); }
+  }));
   es.addEventListener('modem.removed', parse((d) => removeModem(d.id)));
   for (const n of ['device.ignored', 'device.restored']) es.addEventListener(n, () => loadIgnored().catch(() => {}));
   for (const n of ['message.received', 'call.received']) es.addEventListener(n, parse((m) => onMessage(m, true)));
@@ -489,6 +609,7 @@ async function start() {
   try {
     await Promise.all([loadModems(), loadStats()]);
   } catch { return; }
+  loadCodes().catch(() => {});
   S.loadedMsgs = false;
   route();
   connect();

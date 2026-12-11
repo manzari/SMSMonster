@@ -42,6 +42,8 @@ def ntfy_message(event: str, data: dict) -> dict:
         bits = [str(data.get("status") or ""), str(data.get("operator") or "")]
         if data.get("signal_percent") is not None:
             bits.append(f"{data['signal_percent']}% signal")
+        if data.get("balance") is not None:
+            bits.append(f"balance {data['balance']:.2f} {data.get('balance_currency') or ''}".strip())
         if data.get("last_error"):
             bits.append(str(data["last_error"]))
         return {"title": f"Modem {name}", "message": ", ".join(b for b in bits if b), "tags": ["satellite_antenna"]}

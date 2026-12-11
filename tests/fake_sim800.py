@@ -7,8 +7,10 @@ import time
 
 
 class FakeSim800:
-    def __init__(self, imei="861234567890123", baudrate=115200, sim="READY", pin=None, cms_error=None):
+    def __init__(self, imei="861234567890123", baudrate=115200, sim="READY", pin=None, cms_error=None,
+                 imsi="262011234567890", iccid="89490200001234567890", spn=None, operator="Telekom.de"):
         self.imei = imei
+        self.imsi, self.iccid, self.spn, self.operator = imsi, iccid, spn, operator  # spn None: AT+CSPN? fails
         self.baudrate = baudrate
         self.sim = sim  # READY | SIM PIN | NONE
         self.pin = pin
@@ -19,7 +21,9 @@ class FakeSim800:
         self.deleted: list[int] = []
         self.echo = True
         self.closed = False
-        self.ussd_reply = '+CUSD: 0,"Your balance is 5.00 EUR",15'
+        self.ussd_reply = '+CUSD: 0,"Your balance is 5.00 EUR",15'  # "\n" inside makes a multi-line reply
+        self.ussd_replies: dict[str, str] = {}  # per code, else ussd_reply
+        self.ussd: list[str] = []
         self._rx = b""
         self._cmd = b""
         self._prompt = False
@@ -111,9 +115,11 @@ class FakeSim800:
             else:
                 self._out("+CME ERROR: 16")
         elif u == "AT+CIMI":
-            self._out("262011234567890", "OK")
+            self._out(self.imsi, "OK")
         elif u == "AT+CCID":
-            self._out("89490200001234567890", "OK")
+            self._out(self.iccid, "OK")
+        elif u == "AT+CSPN?":
+            self._out(*(["ERROR"] if self.spn is None else [f'+CSPN: "{self.spn}",0', "OK"]))
         elif u == "AT+CNUM":
             self._out('+CNUM: "","+491701234567",145', "OK")
         elif u == "AT+CSQ":
@@ -121,7 +127,7 @@ class FakeSim800:
         elif u == "AT+CREG?":
             self._out("+CREG: 0,1", "OK")
         elif u == "AT+COPS?":
-            self._out('+COPS: 0,0,"Telekom.de"', "OK")
+            self._out(f'+COPS: 0,0,"{self.operator}"', "OK")
         elif u.startswith("AT+CPMS"):
             self._out("+CPMS: 0,30,0,30,0,30", "OK")
         elif u.startswith("AT+CMGR="):
@@ -144,9 +150,13 @@ class FakeSim800:
             self._prompt = True
             with self._lock:
                 self._rx += b"\r\n> "
-        elif u.startswith("AT+CUSD="):
+        elif u.startswith("AT+CUSD=2"):
             self._out("OK")
-            self._out(self.ussd_reply)
+        elif u.startswith("AT+CUSD="):
+            code = cmd.split('"')[1] if '"' in cmd else ""
+            self.ussd.append(code)
+            self._out("OK")
+            self._out(*self.ussd_replies.get(code, self.ussd_reply).split("\n"))
         elif u.startswith(("AT+CMEE", "AT+CMGF", "AT+CSCS", "AT+CNMI", "AT+CLIP", "AT+CSMP", "ATH", "AT+CFUN")):
             self._out("OK")
         else:

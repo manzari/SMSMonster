@@ -22,7 +22,12 @@ from smsmonster.pdu import encode_address, gsm7_encode, pack7  # noqa: E402
 logging.basicConfig(level=logging.INFO)
 settings = Settings()
 settings.baudrates = [115200]
-fakes = {"/dev/ttyUSB0": FakeSim800(imei="861234567890123"), "/dev/ttyUSB1": FakeSim800(imei="861234567890456")}
+settings.balance_check = True
+fakes = {"/dev/ttyUSB0": FakeSim800(imei="861234567890123", spn="congstar"),
+         "/dev/ttyUSB1": FakeSim800(imei="861234567890456", imsi="262031234567890", iccid="89490300001234567890",
+                                    spn="ALDI TALK", operator="o2 - de")}
+fakes["/dev/ttyUSB0"].ussd_reply = '+CUSD: 0,"Ihr Guthaben beträgt 12,34 EUR.",15'
+fakes["/dev/ttyUSB1"].ussd_reply = '+CUSD: 0,"Ihr Guthaben beträgt 8,15 EUR.",15'
 db = Database(settings.db_path)
 bus = EventBus()
 manager = ModemManager(settings, db, bus, open_port=lambda dev, baud: fakes[dev], discover=lambda: list(fakes))

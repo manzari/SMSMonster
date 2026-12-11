@@ -7,7 +7,9 @@ Self-hosted SMS gateway for small in-network setups. Plug one or more **SIM800C*
 - a JSON REST API with optional token auth
 - webhooks for incoming SMS, sent/failed messages, incoming calls and modem status (HMAC signed), or [ntfy](https://ntfy.sh) push notifications
 - full PDU mode: GSM-7 and Unicode (UCS-2), long/concatenated messages in both directions, alphanumeric senders
-- per-modem status: signal, operator, registration, IMEI/ICCID, SIM PIN handling, USSD queries (prepaid balance), raw AT console
+- per-modem status: signal, operator, registration, IMEI/ICCID, SIM PIN handling, raw AT console
+- USSD queries with one-click codes for the SIM's carrier (balance, top-up, …): curated for the German providers,
+  bundled defaults for about 110 more carriers in 45 countries, all editable; optional automatic prepaid balance checks
 - hot-plug: modems are discovered when connected and reconnected after a power dip; serial ports that are not modems can be ignored from the UI
 - a **Home Assistant add-on** (Ingress UI, `uart` access), published from `addon/` to a separate add-on repository
 - a built-in **Home Assistant integration**: modems, counters and the latest messages appear as sensors, every SMS/call fires an HA event (automatic in the add-on, or point any instance at HA with a long-lived token)
@@ -70,6 +72,9 @@ Data (SQLite) lives in `./data`.
 | `SMSMONSTER_SWEEP_INTERVAL` | `120` | Seconds between SIM storage sweeps (catches missed notifications) |
 | `SMSMONSTER_PART_TIMEOUT` | `600` | Seconds to wait for missing parts of a long SMS before storing it incomplete |
 | `SMSMONSTER_MAX_INCOMING_PER_MIN` | `120` | Per-modem cap on stored incoming SMS/calls per minute; excess stays on the SIM until a later sweep (`0` = unlimited) |
+| `SMSMONSTER_BALANCE_CHECK` | `false` | Query the prepaid balance of every modem automatically (USSD code of kind `balance` for the SIM's carrier) and show it in the UI and Home Assistant |
+| `SMSMONSTER_BALANCE_CHECK_MESSAGES` | `20` | With balance checks on: check again after this many sent SMS per modem (`0` = only by time) |
+| `SMSMONSTER_BALANCE_CHECK_INTERVAL` | `86400` | With balance checks on: longest time in seconds a balance may go unchecked (`0` = only by message count) |
 | `SMSMONSTER_HA_URL` / `SMSMONSTER_HA_TOKEN` | | Push modems and messages into a Home Assistant instance at this URL (`http://homeassistant.local:8123`) using a long-lived access token. The add-on does this automatically through the Supervisor |
 | `SMSMONSTER_HA_INTEGRATION` | `true` | Set to `false` to turn the Home Assistant integration off (also inside the add-on) |
 | `SMSMONSTER_HA_RESYNC_INTERVAL` | `60` | Seconds between full re-pushes of all entities (recovers after a Home Assistant restart) |
@@ -84,6 +89,30 @@ machine that owns the modem and point SMS Monster at it:
 socat TCP-LISTEN:5555,bind=127.0.0.1,reuseaddr,fork,max-children=1 /dev/ttyUSB0,b115200,raw,echo=0
 SMSMONSTER_DEVICES=socket://host.docker.internal:5555   # or ser2net / rfc2217://host:port
 ```
+
+## USSD codes and prepaid balance
+
+The USSD dialog of a modem lists the codes of the SIM's carrier as buttons. A code with a blank (`*101*CODE#`,
+top-up with a voucher) is put into the input with the blank selected instead of being sent.
+
+- **Carrier detection**: the SIM's service provider name (`AT+CSPN?`) picks the brand (congstar, ALDI TALK, LIDL
+  Connect, …); without a usable name the network operator that owns the IMSI's MCC/MNC is assumed. Resellers that
+  share their host's SIM numbering can look like the host, so the dialog lets you pin the carrier by hand.
+- **Codes**: Germany is maintained by hand in `src/smsmonster/carriers.py` (Telekom, congstar, ja! mobil, Penny,
+  EDEKA smart, NORMA Connect, Kaufland mobil, Vodafone, otelo, LIDL Connect, FYVE, ROSSMANN mobil, o2, ALDI TALK, Blau,
+  FONIC, Tchibo, Ortel, NettoKOM, AY YILDIZ, Lebara, Lycamobile). Balance and top-up codes for other countries are
+  generated from GNOME's public-domain [mobile-broadband-provider-info](https://gitlab.gnome.org/GNOME/mobile-broadband-provider-info)
+  into `src/smsmonster/ussd_world.json` (`scripts/update-ussd-world.py`); that data is community maintained and
+  partly dated. Providers change codes without notice, so treat every default as a starting point.
+- **Editing**: *Edit codes* changes, hides or adds codes per carrier or for all carriers. Your changes are stored
+  in the database on top of the built-in list, so updated defaults still reach codes you did not touch;
+  *Restore defaults* drops your changes to a carrier's built-in codes.
+- **Balance**: the *Balance* button (or `POST /api/modems/{id}/balance`) sends the carrier's first `balance` code and
+  reads the amount from the reply. Networks that answer with an SMS instead are covered: the next incoming SMS that
+  mentions a balance within five minutes is used. With `SMSMONSTER_BALANCE_CHECK=true` this happens on its own after
+  every `SMSMONSTER_BALANCE_CHECK_MESSAGES` sent SMS and at least every `SMSMONSTER_BALANCE_CHECK_INTERVAL` seconds;
+  a failed query is retried after 15 minutes. The balance belongs to the SIM: it is forgotten when another SIM is
+  inserted.
 
 ## Home Assistant add-on
 
@@ -115,8 +144,9 @@ everything every `SMSMONSTER_HA_RESYNC_INTERVAL` seconds so they survive a Home 
 
 | Entity | State | Attributes |
 |---|---|---|
-| `sensor.sms_monster_modem_<imei>` | `ready`, `connecting`, `disconnected`, `sim_pin_required`, … | operator, registration, signal, IMEI/ICCID/IMSI, model, firmware, name, phone_number, last_error, counters |
+| `sensor.sms_monster_modem_<imei>` | `ready`, `connecting`, `disconnected`, `sim_pin_required`, … | operator, carrier, balance, registration, signal, IMEI/ICCID/IMSI, model, firmware, name, phone_number, last_error, counters |
 | `sensor.sms_monster_modem_<imei>_signal` | signal strength in % | rssi, signal_dbm |
+| `sensor.sms_monster_modem_<imei>_balance` | prepaid balance (`monetary`, unit = currency); exists once a balance has been read | checked_at, text (the raw reply), carrier |
 | `sensor.sms_monster_modems` | number of modems | `ready` count, list of modems |
 | `sensor.sms_monster_received` / `_sent` / `_failed` / `_queued` | message counters | |
 | `sensor.sms_monster_last_received` / `_last_sent` / `_last_failed` / `_last_call` | timestamp of the latest one | id, number, text, modem_id, status, error |
@@ -160,9 +190,13 @@ All endpoints return JSON. With a token configured send `Authorization: Bearer <
 | `GET /api/health` | Liveness, version, modem counts |
 | `GET /api/stats` | Message counters + modem list |
 | `GET /api/modems` · `GET /api/modems/{id}` | Modem status (id = IMEI) |
-| `PATCH /api/modems/{id}` | `{"name": "...", "phone_number": "..."}` |
+| `PATCH /api/modems/{id}` | `{"name": "...", "phone_number": "...", "carrier": "de-congstar"}`, any subset; an empty `carrier` detects it again |
 | `POST /api/modems/{id}/at` | `{"command": "AT+CSQ"}` raw AT command |
 | `POST /api/modems/{id}/ussd` | `{"code": "*100#"}` USSD query |
+| `POST /api/modems/{id}/balance` | Query the prepaid balance now → `{"balance": 12.34, "currency": "EUR", "text": "…", "code": "*100#", "modem": {…}}` |
+| `GET /api/ussd-codes` | All codes (built-in and your own) plus the carrier list |
+| `POST /api/ussd-codes` · `PATCH/DELETE /api/ussd-codes/{id}` | `{"carrier": "de-telekom" or "*", "kind": "balance|topup|number|data|info|other", "label": "…", "code": "*123#"}`; deleting a built-in code hides it |
+| `POST /api/ussd-codes/reset` | `{"carrier": "de-telekom"}` restores that carrier's built-in codes |
 | `POST /api/modems/{id}/restart` | Re-open and re-initialise the modem |
 | `POST /api/modems/{id}/ignore` | Close the port and never scan it again (for serial devices that are not modems) |
 | `GET /api/ignored` · `DELETE /api/ignored?device=…` | List / restore ignored serial devices |
@@ -213,6 +247,7 @@ docker build --target test .                                    # same tests as 
 
 Layout: `src/smsmonster/pdu.py` (PDU codec), `modem.py` (per-modem worker thread, AT protocol),
 `manager.py` (discovery/hot-plug), `db.py` (SQLite), `api.py` (Starlette routes + SSE), `webhooks.py`,
+`carriers.py` (carrier detection, USSD code catalogue, balance parsing),
 `static/` (vanilla JS UI, relative URLs so it works behind Ingress). `tests/fake_sim800.py` simulates a modem.
 
 ## Landing page

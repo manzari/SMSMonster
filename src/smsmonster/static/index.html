@@ -110,11 +110,31 @@
 
 <dialog id="dlg-ussd">
   <form method="dialog" class="dlg-head"><h3 id="ussd-title">USSD query</h3><button class="x" aria-label="Close">&times;</button></form>
+  <div class="ussd-carrier">
+    <label for="ussd-carrier">Carrier</label>
+    <select id="ussd-carrier"><option value="">Detect automatically</option></select>
+    <button type="button" class="btn sm" id="ussd-edit" aria-expanded="false" aria-controls="ussd-editor">Edit codes</button>
+  </div>
+  <div id="ussd-quick" class="quick"></div>
   <form id="ussd-form" class="inline">
     <input id="ussd-code" placeholder="*100#" autocomplete="off" aria-label="USSD code" required>
     <button class="btn primary">Query</button>
   </form>
   <pre id="ussd-out" class="console"></pre>
+  <section id="ussd-editor" class="editor" hidden>
+    <ul id="ussd-rows" class="code-rows"></ul>
+    <form id="ussd-add" class="code-row">
+      <select id="ua-kind" aria-label="Kind"></select>
+      <input id="ua-label" placeholder="Label" aria-label="Label" maxlength="60" required>
+      <input id="ua-code" placeholder="*123*CODE#" aria-label="Code" autocomplete="off" required>
+      <button class="btn sm primary">Add</button>
+    </form>
+    <div class="editor-foot">
+      <label class="switch"><input type="checkbox" id="ua-any">Add for all carriers</label>
+      <button type="button" class="btn sm" id="ussd-reset">Restore defaults</button>
+    </div>
+    <p class="muted hint">The first runnable code of kind <code>balance</code> is the one used for balance checks. An upper-case word such as <code>CODE</code> is a blank you fill in before sending.</p>
+  </section>
 </dialog>
 
 <div id="toasts" aria-live="assertive"></div>

@@ -130,10 +130,25 @@ def test_outgoing_sms_entity_and_event(client, ha):
     assert ha.states["sensor.sms_monster_queued"]["state"] == 0
 
 
-def test_modem_removed_deletes_entities(client, ha):
+def test_balance_sensor(client, fake, ha):
     wait_for(lambda: MODEM in ha.states)
+    assert MODEM + "_balance" not in ha.states
+    assert ha.states[MODEM]["attributes"]["carrier_name"] == "Telekom"
+    fake.ussd_reply = '+CUSD: 0,"Ihr Guthaben: 12,34 EUR",15'
+    assert client.post("/api/modems/861234567890123/balance").status_code == 200
+    wait_for(lambda: ha.states.get(MODEM + "_balance", {}).get("state") == 12.34)
+    attrs = ha.states[MODEM + "_balance"]["attributes"]
+    assert attrs["unit_of_measurement"] == "EUR" and attrs["device_class"] == "monetary"
+    assert attrs["carrier"] == "Telekom" and attrs["text"] == "Ihr Guthaben: 12,34 EUR" and attrs["checked_at"].endswith("+00:00")
+    wait_for(lambda: ha.states[MODEM]["attributes"]["balance"] == 12.34)
+
+
+def test_modem_removed_deletes_entities(client, fake, ha):
+    wait_for(lambda: MODEM in ha.states)
+    assert client.post("/api/modems/861234567890123/balance").status_code == 200
+    wait_for(lambda: MODEM + "_balance" in ha.states)
     assert client.post("/api/modems/861234567890123/ignore").status_code == 200
-    wait_for(lambda: MODEM not in ha.states and MODEM + "_signal" not in ha.states)
+    wait_for(lambda: not any(MODEM + s in ha.states for s in ("", "_signal", "_balance")))
     wait_for(lambda: any(e == "smsmonster_modem_removed" for e, _ in ha.events))
     wait_for(lambda: ha.states.get("sensor.sms_monster_modems", {}).get("state") == 0)
 

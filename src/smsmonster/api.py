@@ -20,7 +20,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import __version__
+from . import __version__, carriers
 from .config import Settings
 from .db import Database
 from .events import EventBus
@@ -195,14 +195,22 @@ async def get_modem(request: Request) -> Response:
 
 
 async def patch_modem(request: Request) -> Response:
-    w = _worker(request)
+    ctx, w = _ctx(request), _worker(request)
+    st = w.state
     body = await _json_body(request)
-    name = (body.get("name") or "").strip() or None
-    number = (body.get("phone_number") or "").strip() or None
-    if w.state.imei:
-        await asyncio.to_thread(_ctx(request).db.update_modem_settings, w.state.imei, name, number)
-    w.state.name, w.state.phone_number = name, number
-    _ctx(request).bus.publish("modem.updated", w.to_dict())
+    carrier = str(body.get("carrier") or "").strip() or None
+    if carrier and carrier not in carriers.CARRIERS:
+        raise HTTPException(400, "unknown carrier")
+    name = (str(body.get("name") or "").strip() or None) if "name" in body else st.name
+    number = (str(body.get("phone_number") or "").strip() or None) if "phone_number" in body else st.phone_number
+    if st.imei:
+        await asyncio.to_thread(ctx.db.update_modem_settings, st.imei, name, number)
+    st.name, st.phone_number = name, number
+    if "carrier" in body:  # empty = detect from the SIM again
+        if st.imei:
+            await asyncio.to_thread(ctx.db.set_modem_carrier, st.imei, carrier)
+        w.set_carrier(carrier)
+    ctx.bus.publish("modem.updated", w.to_dict())
     return JSONResponse(w.to_dict())
 
 
@@ -238,6 +246,84 @@ async def modem_ussd(request: Request) -> Response:
         raise HTTPException(400, "invalid USSD code")
     res = await _run_job(w, lambda m: m.job_ussd(code), 60)
     return JSONResponse(res)
+
+
+def _codes(ctx: AppContext) -> list[dict]:
+    return carriers.merge_codes(ctx.db.list_ussd_codes())
+
+
+async def modem_balance(request: Request) -> Response:
+    ctx, w = _ctx(request), _worker(request)
+    code = carriers.balance_code(await asyncio.to_thread(_codes, ctx), w.state.carrier)
+    if not code:
+        raise HTTPException(409, "no balance code known for this modem's carrier")
+    res = await _run_job(w, lambda m: m.job_balance(code), 60)
+    return JSONResponse({**res, "modem": w.to_dict()})
+
+
+def _code_fields(body: dict, base: dict | None = None) -> dict:
+    """Validated code fields; `base` supplies what a PATCH leaves out."""
+    src = {**(base or {}), **{k: body[k] for k in ("carrier", "kind", "label", "code") if k in body}}
+    carrier = str(src.get("carrier") or "").strip()
+    if carrier != carriers.ANY and carrier not in carriers.CARRIERS:
+        raise HTTPException(400, "unknown carrier")
+    kind = src.get("kind") or "other"
+    if kind not in carriers.KINDS:
+        raise HTTPException(400, f"kind must be one of {list(carriers.KINDS)}")
+    label = CTRL_RE.sub("", str(src.get("label") or "")).strip()
+    if not 1 <= len(label) <= 60:
+        raise HTTPException(400, "'label' is required (max 60 characters)")
+    code = str(src.get("code") or "").replace(" ", "")
+    if not carriers.CODE_RE.fullmatch(code):
+        raise HTTPException(400, "invalid code: digits, * and #, plus upper-case words such as CODE for input")
+    return {"carrier": carrier, "kind": kind, "label": label, "code": code}
+
+
+async def list_ussd_codes(request: Request) -> Response:
+    return JSONResponse({"codes": await asyncio.to_thread(_codes, _ctx(request)), "carriers": carriers.carrier_list(),
+                         "countries": carriers.COUNTRIES, "kinds": list(carriers.KINDS)})
+
+
+async def add_ussd_code(request: Request) -> Response:
+    fields = _code_fields(await _json_body(request))
+    code_id = "custom." + secrets.token_hex(6)
+    await asyncio.to_thread(lambda: _ctx(request).db.put_ussd_code(code_id, **fields))
+    return JSONResponse({"id": code_id, **fields, "builtin": False, "modified": False}, status_code=201)
+
+
+async def _stored_code(request: Request) -> dict:
+    code_id = request.path_params["code_id"]
+    cur = next((c for c in await asyncio.to_thread(_codes, _ctx(request)) if c["id"] == code_id), None)
+    if not cur:
+        raise HTTPException(404, "USSD code not found")
+    return cur
+
+
+async def patch_ussd_code(request: Request) -> Response:
+    cur = await _stored_code(request)
+    body = await _json_body(request)
+    fields = _code_fields({k: v for k, v in body.items() if k != "carrier"}, cur)
+    await asyncio.to_thread(lambda: _ctx(request).db.put_ussd_code(cur["id"], **fields))
+    return JSONResponse({**cur, **fields, "modified": cur["builtin"]})
+
+
+async def delete_ussd_code(request: Request) -> Response:
+    cur, db = await _stored_code(request), _ctx(request).db
+    if cur["builtin"]:  # built-in codes cannot be removed, a tombstone hides them
+        await asyncio.to_thread(db.put_ussd_code, cur["id"], cur["carrier"], cur["kind"], cur["label"], cur["code"], True)
+    else:
+        await asyncio.to_thread(db.delete_ussd_codes, [cur["id"]])
+    return Response(status_code=204)
+
+
+async def reset_ussd_codes(request: Request) -> Response:
+    ctx = _ctx(request)
+    carrier = str(_require(await _json_body(request), "carrier"))
+    ids = [b["id"] for b in carriers.BUILTIN if b["carrier"] == carrier]
+    if not ids:
+        raise HTTPException(404, "no built-in codes for this carrier")
+    await asyncio.to_thread(ctx.db.delete_ussd_codes, ids)
+    return JSONResponse({"codes": [c for c in await asyncio.to_thread(_codes, ctx) if c["carrier"] == carrier]})
 
 
 async def modem_restart(request: Request) -> Response:
@@ -449,10 +535,16 @@ def create_app(settings: Settings, db: Database, bus: EventBus, manager: ModemMa
         Route("/api/modems/{modem_id}", patch_modem, methods=["PATCH"]),
         Route("/api/modems/{modem_id}/at", modem_at, methods=["POST"]),
         Route("/api/modems/{modem_id}/ussd", modem_ussd, methods=["POST"]),
+        Route("/api/modems/{modem_id}/balance", modem_balance, methods=["POST"]),
         Route("/api/modems/{modem_id}/restart", modem_restart, methods=["POST"]),
         Route("/api/modems/{modem_id}/ignore", modem_ignore, methods=["POST"]),
         Route("/api/ignored", list_ignored),
         Route("/api/ignored", delete_ignored, methods=["DELETE"]),
+        Route("/api/ussd-codes", list_ussd_codes),
+        Route("/api/ussd-codes", add_ussd_code, methods=["POST"]),
+        Route("/api/ussd-codes/reset", reset_ussd_codes, methods=["POST"]),
+        Route("/api/ussd-codes/{code_id}", patch_ussd_code, methods=["PATCH"]),
+        Route("/api/ussd-codes/{code_id}", delete_ussd_code, methods=["DELETE"]),
         Route("/api/messages", list_messages),
         Route("/api/messages", send_message, methods=["POST"]),
         Route("/api/send", send_message, methods=["POST"]),

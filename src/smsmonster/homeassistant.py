@@ -17,6 +17,7 @@ from .manager import ModemManager
 log = logging.getLogger(__name__)
 PREFIX = "sms_monster"
 MODEM_PREFIX = f"sensor.{PREFIX}_modem_"
+MODEM_SUFFIXES = ("", "_signal", "_balance")
 EVENTS = ("message.received", "message.sent", "message.failed", "call.received", "modem.removed")
 MAX_QUEUE = 500
 
@@ -49,7 +50,8 @@ def modem_entities(m: dict) -> list[tuple[str, dict]]:
     label = m.get("name") or m["id"]
     attrs = {k: m.get(k) for k in ("device", "name", "phone_number", "imei", "iccid", "imsi", "model", "firmware", "operator",
                                    "registration", "rssi", "signal_dbm", "signal_percent", "baudrate", "last_error",
-                                   "last_seen", "connected_at", "queued")}
+                                   "last_seen", "connected_at", "queued", "carrier", "carrier_name", "balance",
+                                   "balance_currency", "balance_checked_at")}
     attrs.update({"friendly_name": f"SMS Monster {label}", "icon": "mdi:sim", "modem_id": m["id"],
                   **{f"{k}_total": v for k, v in (m.get("counters") or {}).items()}})
     pct = m.get("signal_percent")
@@ -57,8 +59,16 @@ def modem_entities(m: dict) -> list[tuple[str, dict]]:
               "attributes": {"friendly_name": f"SMS Monster {label} signal", "icon": "mdi:signal", "unit_of_measurement": "%",
                              "state_class": "measurement", "rssi": m.get("rssi"), "signal_dbm": m.get("signal_dbm"),
                              "modem_id": m["id"]}}
-    return [(f"{MODEM_PREFIX}{key}", {"state": m.get("status") or "unknown", "attributes": attrs}),
-            (f"{MODEM_PREFIX}{key}_signal", signal)]
+    out = [(f"{MODEM_PREFIX}{key}", {"state": m.get("status") or "unknown", "attributes": attrs}),
+           (f"{MODEM_PREFIX}{key}_signal", signal)]
+    if m.get("balance") is not None:  # only SIMs whose prepaid balance has been read get the sensor
+        battrs = {"friendly_name": f"SMS Monster {label} balance", "icon": "mdi:cash", "device_class": "monetary",
+                  "checked_at": _timestamp(m.get("balance_checked_at")), "text": m.get("balance_text"),
+                  "carrier": m.get("carrier_name"), "modem_id": m["id"]}
+        if m.get("balance_currency"):
+            battrs["unit_of_measurement"] = m["balance_currency"]
+        out.append((f"{MODEM_PREFIX}{key}_balance", {"state": m["balance"], "attributes": battrs}))
+    return out
 
 
 def message_entity(event: str, msg: dict) -> tuple[str, dict] | None:
@@ -160,8 +170,8 @@ class HomeAssistant:
         entities = modem_entities(m)
         old = self._modem_entities.get(m["device"])
         if old and old != entities[0][0]:
-            await self._delete(old)
-            await self._delete(old + "_signal")
+            for suffix in MODEM_SUFFIXES:
+                await self._delete(old + suffix)
         self._modem_entities[m["device"]] = entities[0][0]
         for eid, body in entities:
             await self._set_state(eid, body)
@@ -172,8 +182,8 @@ class HomeAssistant:
     async def _remove_modem(self, data: dict) -> None:
         self._modem_status.pop(data.get("device", ""), None)
         eid = self._modem_entities.pop(data.get("device", ""), None) or f"{MODEM_PREFIX}{slug(data.get('id', ''))}"
-        await self._delete(eid)
-        await self._delete(eid + "_signal")
+        for suffix in MODEM_SUFFIXES:
+            await self._delete(eid + suffix)
 
     async def _push_message(self, event: str, msg: dict) -> None:
         ent = message_entity(event, msg)

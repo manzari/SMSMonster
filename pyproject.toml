@@ -27,7 +27,7 @@ smsmonster = "smsmonster.main:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-smsmonster = ["static/*"]
+smsmonster = ["static/*", "*.json"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
